@@ -1,0 +1,96 @@
+name: Build extension
+description: >-
+  Restores the godot-cpp build cache (or fetches godot-cpp on a miss) and
+  builds the extension (debug + release, warnings as errors) for one platform.
+
+inputs:
+  platform:
+    description: windows, linux or macos
+    required: true
+  godot-cpp-ref:
+    description: godot-cpp commit
+    required: true
+  arch:
+    description: Target architecture; empty picks the platform default
+    required: false
+    default: ""
+  skip-build-on-cache-hit:
+    description: "\"true\" skips the build on a cache hit"
+    required: false
+    default: "false"
+  upload:
+    description: "\"true\" uploads the built libs as artifact extension-libs-<platform>-<arch>"
+    required: false
+    default: "false"
+
+outputs:
+  arch:
+    description: Target architecture
+    value: ${{ steps.arch.outputs.arch }}
+  cache-hit:
+    description: Whether the godot-cpp build cache was restored
+    value: ${{ steps.cache.outputs.cache-hit }}
+
+runs:
+  using: composite
+  steps:
+    - name: Resolve architecture
+      id: arch
+      uses: ./.github/actions/extension-arch
+      with:
+        platform: ${{ inputs.platform }}
+        arch: ${{ inputs.arch }}
+
+    # Without .sconsign.dblite, SCons treats the restored objects as outdated.
+    - name: Restore godot-cpp build cache
+      id: cache
+      uses: actions/cache@v6
+      with:
+        path: |
+          .external/godot-cpp
+          .sconsign.dblite
+        key: godot-cpp-${{ inputs.platform }}-${{ steps.arch.outputs.arch }}-${{ inputs.godot-cpp-ref }}
+
+    - name: Fetch godot-cpp
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        GODOT_CPP_REF: ${{ inputs.godot-cpp-ref }}
+      run: |
+        git init -q .external/godot-cpp
+        git -C .external/godot-cpp fetch -q --depth 1 https://github.com/godotengine/godot-cpp.git "$GODOT_CPP_REF"
+        git -C .external/godot-cpp checkout -q FETCH_HEAD
+
+    - uses: actions/setup-python@v6
+      if: inputs.skip-build-on-cache-hit != 'true' || steps.cache.outputs.cache-hit != 'true'
+      with:
+        python-version: "3.12"
+
+    - name: Install SCons
+      if: inputs.skip-build-on-cache-hit != 'true' || steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: python -m pip install "scons==4.11.1"
+
+    - name: Build extension (debug + release, warnings as errors)
+      if: inputs.skip-build-on-cache-hit != 'true' || steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        SCONS_CACHE_MSVC_CONFIG: "true"
+        PLATFORM: ${{ inputs.platform }}
+        ARCH: ${{ steps.arch.outputs.arch }}
+      run: |
+        scons target=template_debug arch="$ARCH" platform="$PLATFORM" werror=yes -j4
+        scons target=template_release arch="$ARCH" platform="$PLATFORM" werror=yes -j4
+
+    - name: Upload extension libs
+      if: inputs.upload == 'true'
+      uses: actions/upload-artifact@v7
+      with:
+        name: extension-libs-${{ inputs.platform }}-${{ steps.arch.outputs.arch }}
+        # macOS builds a .framework directory.
+        path: >-
+          ${{ inputs.platform == 'windows' && 'addons/gdunit4_coverage/bin/*.dll'
+          || inputs.platform == 'macos' && 'addons/gdunit4_coverage/bin/*.framework'
+          || 'addons/gdunit4_coverage/bin/*.so' }}
+        if-no-files-found: error
+        retention-days: 1

@@ -1,0 +1,258 @@
+# Builds the extension and runs unit, e2e and genhtml for one platform, called
+# by ci-pr.yml once per platform. Every test job needs the build.
+name: ci-platform-tests
+
+on:
+  workflow_call:
+    inputs:
+      platform:
+        type: string
+        required: true
+      runner:
+        type: string
+        required: true
+      godot-versions:
+        type: string
+        required: true
+      godot-cpp-ref:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/build-extension
+        with:
+          platform: ${{ inputs.platform }}
+          godot-cpp-ref: ${{ inputs.godot-cpp-ref }}
+          upload: "true"
+
+  unit:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        godot-version: ${{ fromJSON(inputs.godot-versions) }}
+    name: unit (${{ matrix.godot-version }})
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-test-env
+        with:
+          platform: ${{ inputs.platform }}
+          godot-version: ${{ matrix.godot-version }}
+
+      # GUI-subsystem exe: only Start-Process -Wait returns the exit code.
+      - name: Run test suite with coverage on gdcov (windows, D3D12/WARP)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          $arguments = @("--path", ".", "--rendering-driver", "d3d12", "--audio-driver", "Dummy",
+            "-s", "-d", "--ignore-error-breaks", "res://addons/gdUnit4/bin/GdUnitCmdTool.gd", "-a", "res://tests/", "--", "--gdunit4-coverage")
+          $process = Start-Process -FilePath $env:GDCOV_BIN -ArgumentList $arguments -Wait -PassThru -NoNewWindow `
+            -RedirectStandardOutput gdcov-out.log -RedirectStandardError gdcov-err.log
+          Get-Content gdcov-out.log, gdcov-err.log -ErrorAction SilentlyContinue | Write-Host
+          if ($process.ExitCode -ne 0) { Write-Error "test run failed with exit code $($process.ExitCode)"; exit 1 }
+
+      - name: Run test suite with coverage on gdcov (linux, xvfb + llvmpipe)
+        if: runner.os == 'Linux'
+        timeout-minutes: 5
+        run: |
+          xvfb-run --auto-servernum "$GDCOV_BIN" --path . --rendering-driver opengl3 --audio-driver Dummy \
+            -s -d --ignore-error-breaks res://addons/gdUnit4/bin/GdUnitCmdTool.gd -a res://tests/ -- --gdunit4-coverage
+
+      - name: Run test suite with coverage on gdcov (macOS)
+        if: runner.os == 'macOS'
+        timeout-minutes: 5
+        run: |
+          "$GDCOV_BIN" --path . --audio-driver Dummy \
+            -s -d --ignore-error-breaks res://addons/gdUnit4/bin/GdUnitCmdTool.gd -a res://tests/ -- --gdunit4-coverage
+
+      - name: Validate LCOV tracefile (windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $lcov = Join-Path $env:APPDATA "Godot\app_userdata\gdUnit4-coverage\coverage\coverage.lcov"
+          if (-not (Test-Path $lcov)) { Write-Error "no coverage report at $lcov"; exit 1 }
+          python scripts/validate_lcov.py "$lcov"
+          Copy-Item $lcov coverage.lcov
+
+      - name: Validate LCOV tracefile (linux)
+        if: runner.os == 'Linux'
+        run: |
+          lcov_file="$HOME/.local/share/godot/app_userdata/gdUnit4-coverage/coverage/coverage.lcov"
+          test -f "$lcov_file" || { echo "::error::no coverage report at $lcov_file"; exit 1; }
+          python scripts/validate_lcov.py "$lcov_file"
+          cp "$lcov_file" coverage.lcov
+
+      - name: Validate LCOV tracefile (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          lcov_file="$HOME/Library/Application Support/Godot/app_userdata/gdUnit4-coverage/coverage/coverage.lcov"
+          test -f "$lcov_file" || { echo "::error::no coverage report at $lcov_file"; exit 1; }
+          python scripts/validate_lcov.py "$lcov_file"
+          cp "$lcov_file" coverage.lcov
+
+      - name: Upload coverage tracefile
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-lcov-${{ inputs.platform }}-${{ matrix.godot-version }}
+          path: coverage.lcov
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload test reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: unit-test-reports-${{ inputs.platform }}-${{ matrix.godot-version }}
+          path: reports/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  e2e:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        godot-version: ${{ fromJSON(inputs.godot-versions) }}
+    name: e2e (${{ matrix.godot-version }})
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-test-env
+        with:
+          platform: ${{ inputs.platform }}
+          godot-version: ${{ matrix.godot-version }}
+          stock-editor: "true"
+
+      # The verdict is the driver's PASSED/FAILED marker: the D3D12/WARP
+      # renderer can crash on shutdown after a passed run.
+      - name: Run editor E2E (windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        timeout-minutes: 12
+        env:
+          GDUNIT4_COVERAGE_E2E: "1"
+          GODOT_VERSION: ${{ matrix.godot-version }}
+        run: |
+          $env:GDUNIT4_COVERAGE_GDCOV_BIN = $env:GDCOV_BIN
+          $arguments = @("--path", ".", "--editor", "--rendering-driver", "d3d12", "--audio-driver", "Dummy")
+          $process = Start-Process -FilePath "./$env:GODOT_EDITOR_BIN" -ArgumentList $arguments -Wait -PassThru `
+            -NoNewWindow -RedirectStandardOutput e2e-out.log -RedirectStandardError e2e-err.log
+          $log = Get-Content e2e-out.log, e2e-err.log -ErrorAction SilentlyContinue
+          $log | Write-Host
+          if ($log | Select-String -SimpleMatch "gdUnit4 Coverage E2E: FAILED") { Write-Error "editor E2E reported FAILED"; exit 1 }
+          if ($process.ExitCode -eq 0) { exit 0 }
+          if ($log | Select-String -SimpleMatch "gdUnit4 Coverage E2E: PASSED") {
+            $msg = "editor E2E passed but the editor crashed on shutdown (exit $($process.ExitCode))"
+            $msg += " - known D3D12/WARP renderer teardown crash on Godot $env:GODOT_VERSION"
+            Write-Host "::warning::$msg"
+            exit 0
+          }
+          Write-Error "editor E2E failed with exit code $($process.ExitCode) and produced no PASSED marker"
+          exit 1
+
+      - name: Run editor E2E (linux)
+        if: runner.os == 'Linux'
+        timeout-minutes: 12
+        env:
+          GDUNIT4_COVERAGE_E2E: "1"
+        run: |
+          GDUNIT4_COVERAGE_GDCOV_BIN="$GDCOV_BIN" xvfb-run --auto-servernum "./$GODOT_EDITOR_BIN" \
+            --path . --editor --rendering-driver opengl3 --audio-driver Dummy
+
+      - name: Run editor E2E (macOS)
+        if: runner.os == 'macOS'
+        timeout-minutes: 12
+        env:
+          GDUNIT4_COVERAGE_E2E: "1"
+        run: |
+          set +e
+          # --verbose logs the GDExtension loading, see the uploaded logs on failure.
+          GDUNIT4_COVERAGE_GDCOV_BIN="$GDCOV_BIN" "./$GODOT_EDITOR_BIN" --path . --editor --audio-driver Dummy --verbose > e2e-out.log 2> e2e-err.log
+          code=$?
+          grep -iE "gdextension|gdunit4 coverage|error" e2e-out.log e2e-err.log || true
+          exit $code
+
+      # The kernel crash report is the only trace of a bus error at exit.
+      - name: Collect macOS crash reports
+        if: failure() && runner.os == 'macOS'
+        run: |
+          mkdir -p crash-reports
+          find ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports -type f \
+            \( -name '*.ips' -o -name '*.crash' \) -mmin -30 -exec cp {} crash-reports/ \; 2>/dev/null || true
+          ls -la crash-reports
+
+      - name: Upload editor logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-logs-${{ inputs.platform }}-${{ matrix.godot-version }}
+          path: |
+            e2e-out.log
+            e2e-err.log
+            crash-reports/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # The canonical lcov toolchain must accept every exported tracefile.
+  genhtml:
+    name: genhtml
+    needs: unit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # genhtml reads the source files the tracefiles name.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Download coverage tracefiles
+        uses: actions/download-artifact@v8
+        with:
+          pattern: coverage-lcov-${{ inputs.platform }}-*
+          path: tracefiles
+
+      - name: Install lcov
+        run: sudo apt-get update && sudo apt-get install -y lcov
+
+      - name: Run genhtml against every tracefile
+        env:
+          REPO: ${{ github.event.repository.name }}
+          PLATFORM: ${{ inputs.platform }}
+        run: |
+          for dir in tracefiles/coverage-lcov-*; do
+            version="${dir#"tracefiles/coverage-lcov-$PLATFORM-"}"
+            # Map res:// and the producing runner's checkout root onto this checkout.
+            sed -E -e 's#^SF:res://#SF:./#' -e "s#^SF:.*/$REPO/$REPO/#SF:./#" "$dir/coverage.lcov" > "$dir/coverage.resolved.lcov"
+            genhtml "$dir/coverage.resolved.lcov" --branch-coverage --output-directory "genhtml-report/$version"
+            test -f "genhtml-report/$version/index.html" || { echo "::error::genhtml produced no report for $version"; exit 1; }
+          done
+
+      - name: Upload HTML reports
+        uses: actions/upload-artifact@v7
+        with:
+          name: genhtml-report-${{ inputs.platform }}
+          path: genhtml-report/
+          if-no-files-found: error
+          retention-days: 7

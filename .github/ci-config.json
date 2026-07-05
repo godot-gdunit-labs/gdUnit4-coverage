@@ -1,0 +1,17 @@
+{
+  "godot-versions": ["4.7.2-stable", "4.8-rc1"],
+  "godot-cpp": {
+    "version": "10.0.0-stable",
+    "ref": "507ed9d840c01a3c5b2a39af8bb4000bfac30bf5"
+  },
+  "runners": {
+    "windows": "windows-latest",
+    "linux": "ubuntu-latest",
+    "macos": "macos-latest"
+  },
+  "gdcov-runners": {
+    "windows": "windows-latest",
+    "linux": "ubuntu-22.04",
+    "macos": "macos-latest"
+  }
+}
