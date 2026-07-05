@@ -1,0 +1,36 @@
+# C++ formatting of src/ - taken verbatim from the Godot engine's
+# .clang-format (godotengine/godot @ 4.7-stable, last sync Clang 18.1.8),
+# with the Godot-repo-specific parts removed:
+#   - IncludeBlocks/IncludeCategories (engine source tree include groups -
+#     they would re-sort this project's includes incorrectly)
+#   - JavaImportGroups, ObjCBlockIndentWidth, AttributeMacros (not used here)
+#   - Standard: c++17 instead of c++20 (matches the godot-cpp build)
+# Enforced by the ci-pr lint job: clang-format --dry-run --Werror (pinned
+# via pip install clang-format).
+BasedOnStyle: LLVM
+AccessModifierOffset: -4
+AlignAfterOpenBracket: DontAlign
+AlignEscapedNewlines: DontAlign
+AlignOperands: DontAlign
+AlignTrailingComments:
+  Kind: Never
+  OverEmptyLines: 0
+AllowAllParametersOfDeclarationOnNextLine: false
+AllowShortFunctionsOnASingleLine: Inline
+BreakConstructorInitializers: AfterColon
+ColumnLimit: 0
+ConstructorInitializerIndentWidth: 8
+ContinuationIndentWidth: 8
+Cpp11BracedListStyle: false
+IndentCaseLabels: true
+IndentWidth: 4
+InsertBraces: true
+KeepEmptyLinesAtTheStartOfBlocks: false
+PackConstructorInitializers: NextLine
+RemoveSemicolon: true
+SpacesInLineCommentPrefix:
+  Minimum: 0
+  Maximum: -1
+Standard: c++17
+TabWidth: 4
+UseTab: Always
