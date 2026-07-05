@@ -1,0 +1,33 @@
+; Engine configuration file.
+; It's best edited using the editor UI and not directly,
+; since the parameters that go here are not all obvious.
+;
+; Format:
+;   [section] ; section goes between []
+;   param=value ; assign values to parameters
+
+config_version=5
+
+[application]
+
+config/name="gdUnit4-coverage"
+config/description="Code coverage analysis for gdUnit4 tests in Godot Engine"
+config/features=PackedStringArray("4.7")
+
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/gdUnit4/plugin.cfg", "res://addons/gdunit4_coverage/plugin.cfg", "res://addons/gdunit4_coverage_e2e/plugin.cfg")
+
+[gdunit4]
+
+settings/test/test_discovery=true
+hooks/session_hooks=Dictionary[String, bool]({
+"res://addons/gdunit4_coverage/GdUnit4CoverageTestSessionHook.gd": true
+})
+settings/test/test_lookup_folder="tests"
+
+[gdunit4_coverage]
+
+filter/exclude_paths=PackedStringArray("res://addons/gdUnit4", "res://addons/gdunit4_coverage")
+visualization/view_mode=1
+visualization/show_hit_counts=true

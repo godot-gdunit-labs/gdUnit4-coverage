@@ -1,0 +1,73 @@
+# Godot
+.godot/
+*.uid
+
+# External sources, downloaded or checked out locally
+godot-source/
+godot-cpp/
+.external/
+# gdUnit4 addon: installed by scripts/install_gdunit4.py from a pinned
+# upstream release (godot-gdunit-labs/gdUnit4), not vendored.
+addons/gdUnit4/
+
+# Build output
+# Root-anchored: an unanchored bin/ would also swallow addon sources like
+# addons/gdunit4_coverage/bin.
+build/
+/bin/
+# Locally built gdcov runner, see engine-patch/build_gdcov_local.ps1.
+/.local-gdcov/
+/bin_archive/
+dist/
+# Extension libraries are provided by the build, never committed.
+addons/gdunit4_coverage/bin/
+*.o
+*.obj
+*.os
+*.a
+*.so
+*.dylib
+*.dll
+*.lib
+*.exp
+*.pdb
+~*.dll*
+
+# SCons and Python
+.scons_build_dir/
+.sconsign.dblite
+scons-local-build*.log
+local.scons
+*.pyc
+__pycache__/
+.python/
+
+# IDEs
+.vscode/
+.vs/
+.idea/
+*.sln
+*.vcxproj.user
+*.vcxproj.filters
+*.iml
+*.swp
+*.swo
+*~
+
+# Test and coverage output
+test-results/
+coverage-reports/
+reports/
+*.lcov
+
+# Local configuration and temporary files
+.env.local
+secrets/
+*.tmp
+*.bak
+*.stackdump
+
+# OS files
+.DS_Store
+Thumbs.db
+Desktop.ini

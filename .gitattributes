@@ -1,0 +1,22 @@
+# Line endings: LF in the repository and in every working tree, on every
+# platform. Without this, any tool that rewrites a file with platform-native
+# newlines (a Python script run on Windows, an editor with its own default)
+# converts the whole file to CRLF and turns every single line into a diff
+# hunk, burying the actual change. The repository is already uniformly LF,
+# so this pins the status quo rather than changing it.
+* text=auto eol=lf
+
+# Binary formats: never line-ending-converted, never diffed as text.
+*.dll binary
+*.so binary
+*.dylib binary
+*.exe binary
+*.lib binary
+*.obj binary
+*.pdb binary
+*.zip binary
+*.tar.gz binary
+*.png binary
+*.jpg binary
+*.ico binary
+*.bin binary
