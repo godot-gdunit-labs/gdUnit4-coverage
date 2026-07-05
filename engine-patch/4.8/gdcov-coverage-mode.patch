@@ -1,0 +1,126 @@
+diff --git a/core/debugger/script_debugger.h b/core/debugger/script_debugger.h
+index 64272e6..4d585fd 100644
+--- a/core/debugger/script_debugger.h
++++ b/core/debugger/script_debugger.h
+@@ -35,9 +35,22 @@
+ #include "core/templates/hash_set.h"
+ #include "core/templates/vector.h"
+ 
++#include <atomic>
++
+ class ScriptDebugger {
+ 	typedef ScriptLanguage::StackInfo StackInfo;
+ 
++public:
++	// GDCOV: coverage line hook (gdUnit4-coverage engine patch). Receives the
++	// interned StringName data of the script path and the line of every
++	// executed GDScript line while the debugger is active. Set only by native
++	// code through the gdcov_set_coverage_line_hook GDExtension interface
++	// function; not reachable from scripts.
++	typedef void (*CoverageLineHook)(const void *p_source, int32_t p_line);
++
++private:
++	static inline std::atomic<CoverageLineHook> coverage_line_hook{ nullptr };
++
+ 	bool skip_breakpoints = false;
+ 	bool ignore_error_breaks = false;
+ 
+@@ -69,12 +82,20 @@ public:
+ 	void insert_breakpoint(int p_line, const StringName &p_source);
+ 	void remove_breakpoint(int p_line, const StringName &p_source);
+ 	_ALWAYS_INLINE_ bool is_breakpoint(int p_line, const StringName &p_source) const {
++		const CoverageLineHook hook = coverage_line_hook.load(std::memory_order_acquire);
++		if (unlikely(hook != nullptr)) {
++			// GDCOV: coverage runs record the line and never break.
++			hook(p_source.data_unique_pointer(), p_line);
++			return false;
++		}
+ 		if (likely(!breakpoints.has(p_line))) {
+ 			return false;
+ 		}
+ 		return breakpoints[p_line].has(p_source);
+ 	}
+ 	void clear_breakpoints();
++	// GDCOV: nullptr removes the hook.
++	static void set_coverage_line_hook(CoverageLineHook p_hook) { coverage_line_hook.store(p_hook, std::memory_order_release); }
+ 	const HashMap<int, HashSet<StringName>> &get_breakpoints() const { return breakpoints; }
+ 
+ 	void debug(ScriptLanguage *p_lang, bool p_can_continue = true, bool p_is_error_breakpoint = false);
+diff --git a/core/extension/gdextension_interface.cpp b/core/extension/gdextension_interface.cpp
+index e21c8d6..e61742e 100644
+--- a/core/extension/gdextension_interface.cpp
++++ b/core/extension/gdextension_interface.cpp
+@@ -31,6 +31,7 @@
+ #include "gdextension_interface.gen.h"
+ 
+ #include "core/config/engine.h"
++#include "core/debugger/script_debugger.h"
+ #include "core/extension/gdextension.h"
+ #include "core/extension/gdextension_special_compat_hashes.h"
+ #include "core/io/file_access.h"
+@@ -1706,6 +1707,13 @@ static void gdextension_editor_help_load_xml_from_utf8_chars(const char *p_data)
+ #endif
+ }
+ 
++// GDCOV: lets the gdUnit4-coverage extension receive every executed GDScript
++// line (gdUnit4-coverage engine patch). Native only: GDScript has no access
++// to GDExtension interface functions. nullptr removes the hook.
++static void gdextension_gdcov_set_coverage_line_hook(ScriptDebugger::CoverageLineHook p_hook) {
++	ScriptDebugger::set_coverage_line_hook(p_hook);
++}
++
+ #define REGISTER_INTERFACE_FUNC(m_name) GDExtension::register_interface_function(#m_name, (GDExtensionInterfaceFunctionPtr) & gdextension_##m_name)
+ 
+ void gdextension_setup_interface() {
+@@ -1886,6 +1894,7 @@ void gdextension_setup_interface() {
+ 	REGISTER_INTERFACE_FUNC(editor_help_load_xml_from_utf8_chars_and_len);
+ 	REGISTER_INTERFACE_FUNC(image_ptrw);
+ 	REGISTER_INTERFACE_FUNC(image_ptr);
++	REGISTER_INTERFACE_FUNC(gdcov_set_coverage_line_hook);
+ }
+ 
+ #undef REGISTER_INTERFACE_FUNCTION
+diff --git a/platform/windows/godot_res.rc b/platform/windows/godot_res.rc
+index 5c66356..8cd944b 100644
+--- a/platform/windows/godot_res.rc
++++ b/platform/windows/godot_res.rc
+@@ -17,14 +17,14 @@ BEGIN
+     BEGIN
+         BLOCK "040904b0"
+         BEGIN
+-            VALUE "CompanyName",            "Godot Engine"
+-            VALUE "FileDescription",        GODOT_VERSION_NAME
++            VALUE "CompanyName",            "godot-gdunit-labs"
++            VALUE "FileDescription",        GODOT_VERSION_NAME " (gdcov coverage runner)"
+             VALUE "FileVersion",            GODOT_VERSION_NUMBER
+-            VALUE "ProductName",            GODOT_VERSION_NAME
++            VALUE "ProductName",            "gdcov - patched " GODOT_VERSION_NAME " for gdUnit4 coverage"
+             VALUE "Licence",                "MIT"
+             VALUE "LegalCopyright",         "(c) 2007-present Juan Linietsky, Ariel Manzur and Godot Engine contributors"
+-            VALUE "Info",                   "https://godotengine.org"
+-            VALUE "ProductVersion",         GODOT_VERSION_FULL_BUILD
++            VALUE "Info",                   "https://github.com/godot-gdunit-labs/gdUnit4-coverage"
++            VALUE "ProductVersion",         GODOT_VERSION_FULL_BUILD " (gdcov patched build)"
+         END
+     END
+     BLOCK "VarFileInfo"
+diff --git a/platform/windows/godot_res_template.rc b/platform/windows/godot_res_template.rc
+index bdcd1de..780c2d4 100644
+--- a/platform/windows/godot_res_template.rc
++++ b/platform/windows/godot_res_template.rc
+@@ -17,8 +17,14 @@ BEGIN
+     BEGIN
+         BLOCK "040904b0"
+         BEGIN
+-            VALUE "FileDescription",        GODOT_VERSION_NAME
++            VALUE "CompanyName",            "godot-gdunit-labs"
++            VALUE "FileDescription",        GODOT_VERSION_NAME " (gdcov coverage runner)"
+             VALUE "FileVersion",            GODOT_VERSION_NUMBER
++            VALUE "ProductName",            "gdcov - patched " GODOT_VERSION_NAME " for gdUnit4 coverage"
++            VALUE "ProductVersion",         GODOT_VERSION_FULL_BUILD " (gdcov patched build)"
++            VALUE "Licence",                "MIT"
++            VALUE "LegalCopyright",         "(c) 2007-present Juan Linietsky, Ariel Manzur and Godot Engine contributors"
++            VALUE "Info",                   "https://github.com/godot-gdunit-labs/gdUnit4-coverage"
+         END
+     END
+     BLOCK "VarFileInfo"
