@@ -1,0 +1,37 @@
+name: CI config
+description: >-
+  Reads .github/ci-config.json: the supported Godot versions, the pinned
+  godot-cpp release and the runner per platform.
+
+outputs:
+  godot-versions:
+    description: Supported Godot versions (JSON array)
+    value: ${{ steps.read.outputs.godot-versions }}
+  godot-cpp-ref:
+    description: Pinned godot-cpp commit
+    value: ${{ steps.read.outputs.godot-cpp-ref }}
+  runners:
+    description: Runner per platform for the extension build and tests (JSON object)
+    value: ${{ steps.read.outputs.runners }}
+  gdcov-runners:
+    description: Runner per platform for the gdcov builds (JSON object)
+    value: ${{ steps.read.outputs.gdcov-runners }}
+
+runs:
+  using: composite
+  steps:
+    - id: read
+      shell: bash
+      run: |
+        file=.github/ci-config.json
+        versions=$(jq -c '."godot-versions" // []' "$file")
+        ref=$(jq -r '."godot-cpp".ref // empty' "$file")
+        tag=$(jq -r '."godot-cpp".version // empty' "$file")
+        test "$(jq length <<< "$versions")" -gt 0 || { echo "::error::no godot-versions in $file"; exit 1; }
+        test -n "$ref" && test -n "$tag" || { echo "::error::godot-cpp.version and godot-cpp.ref are required in $file"; exit 1; }
+        tag_ref=$(git ls-remote https://github.com/godotengine/godot-cpp.git "refs/tags/$tag^{}" "refs/tags/$tag" | awk 'NR==1 || /\^\{\}$/ {sha=$1} END {print sha}')
+        test "$tag_ref" = "$ref" || { echo "::error::godot-cpp.ref $ref is not the commit of godot-cpp $tag ($tag_ref)"; exit 1; }
+        echo "godot-versions=$versions" >> "$GITHUB_OUTPUT"
+        echo "godot-cpp-ref=$ref" >> "$GITHUB_OUTPUT"
+        echo "runners=$(jq -c '.runners' "$file")" >> "$GITHUB_OUTPUT"
+        echo "gdcov-runners=$(jq -c '."gdcov-runners"' "$file")" >> "$GITHUB_OUTPUT"

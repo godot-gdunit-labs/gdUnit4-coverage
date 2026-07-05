@@ -1,0 +1,92 @@
+name: Set up test environment
+description: >-
+  Installs gdUnit4, downloads the extension libs and the gdcov runner, and
+  imports the project, with gdcov or with the stock editor. Exports GDCOV_BIN
+  and, with the stock editor, GODOT_EDITOR_BIN.
+
+inputs:
+  platform:
+    description: windows, linux or macos
+    required: true
+  godot-version:
+    description: Godot version, e.g. 4.7.2-stable or 4.8-rc1
+    required: true
+  stock-editor:
+    description: "\"true\" downloads the stock editor and imports the project with it"
+    required: false
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - name: Install gdUnit4 (pinned release)
+      shell: bash
+      run: python scripts/install_gdunit4.py
+
+    - name: Resolve extension architecture
+      id: arch
+      uses: ./.github/actions/extension-arch
+      with:
+        platform: ${{ inputs.platform }}
+
+    - name: Download extension libs
+      uses: actions/download-artifact@v8
+      with:
+        name: extension-libs-${{ inputs.platform }}-${{ steps.arch.outputs.arch }}
+        path: addons/gdunit4_coverage/bin
+
+    - name: Download gdcov runner
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        GDCOV_REPO: ${{ github.repository }}
+        GDCOV_VERSION: ${{ inputs.godot-version }}
+        PLATFORM: ${{ inputs.platform }}
+        GDCOV_ARCH: ${{ runner.arch == 'ARM64' && 'arm64' || 'x86_64' }}
+        EXT: ${{ inputs.platform == 'windows' && '.exe' || '' }}
+      run: |
+        tag="gdcov-$GDCOV_VERSION"
+        asset="gdcov-$GDCOV_VERSION-$PLATFORM-$GDCOV_ARCH.zip"
+        gh release download "$tag" --repo "$GDCOV_REPO" --pattern "$asset" --pattern SHA256SUMS --dir gdcov-dl \
+          || { echo "::error::release $tag (or its $PLATFORM asset) not found in $GDCOV_REPO - dispatch build-coverage-runner.yml for $GDCOV_VERSION first"; exit 1; }
+        (cd gdcov-dl && grep -F "$asset" SHA256SUMS | sha256sum -c -)
+        mkdir -p bin
+        unzip -o -q "gdcov-dl/$asset" -d bin
+        bin="$PWD/bin/gdcov-$GDCOV_VERSION$EXT"
+        chmod +x "$bin"
+        if [ "$PLATFORM" = "windows" ]; then bin=$(cygpath -w "$bin"); fi
+        echo "GDCOV_BIN=$bin" >> "$GITHUB_ENV"
+
+    - name: Import project with gdcov
+      if: inputs.stock-editor != 'true'
+      shell: bash
+      run: |
+        "$GDCOV_BIN" --headless --path . --import || true
+        test -f .godot/global_script_class_cache.cfg || { echo "::error::project import produced no script class cache"; exit 1; }
+
+    - name: Download stock editor and import project
+      if: inputs.stock-editor == 'true'
+      shell: bash
+      env:
+        GODOT_VERSION: ${{ inputs.godot-version }}
+        PLATFORM: ${{ inputs.platform }}
+        GODOT_EDITOR_BIN: ${{ inputs.platform == 'macos' && 'godot-editor/Godot.app/Contents/MacOS/Godot' || format('godot-editor/Godot_v{0}_{1}', inputs.godot-version, inputs.platform == 'windows' && 'win64.exe' || 'linux.x86_64') }}
+        EDITOR_SUFFIX: ${{ inputs.platform == 'windows' && 'win64.exe' || 'linux.x86_64' }}
+      run: |
+        base="https://github.com/godotengine/godot-builds/releases/download/$GODOT_VERSION"
+        curl -fsSL -o SHA512-SUMS.txt "$base/SHA512-SUMS.txt"
+        # macOS: universal up to 4.7, arm64 only from 4.8 on.
+        if [ "$PLATFORM" = "macos" ]; then
+          zip="Godot_v${GODOT_VERSION}_macos.universal.zip"
+          grep -qF " $zip" SHA512-SUMS.txt || zip="Godot_v${GODOT_VERSION}_macos.arm64.zip"
+        else
+          zip="Godot_v${GODOT_VERSION}_${EDITOR_SUFFIX}.zip"
+        fi
+        curl -fsSL -o "$zip" "$base/$zip"
+        line=$(grep -F " $zip" SHA512-SUMS.txt) || { echo "::error::$zip is not listed in SHA512-SUMS.txt"; exit 1; }
+        if command -v sha512sum > /dev/null; then sha512sum -c - <<< "$line"; else shasum -a 512 -c - <<< "$line"; fi
+        unzip -q "$zip" -d godot-editor
+        chmod +x "$GODOT_EDITOR_BIN"
+        "./$GODOT_EDITOR_BIN" --path . --headless --import || true
+        test -f .godot/global_script_class_cache.cfg || { echo "::error::project import produced no script class cache"; exit 1; }
+        echo "GODOT_EDITOR_BIN=$GODOT_EDITOR_BIN" >> "$GITHUB_ENV"

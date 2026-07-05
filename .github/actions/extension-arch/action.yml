@@ -1,0 +1,28 @@
+name: Extension architecture
+description: The architecture the extension is built for on a platform.
+
+inputs:
+  platform:
+    description: windows, linux or macos
+    required: true
+  arch:
+    description: Explicit architecture; empty picks the platform default
+    required: false
+    default: ""
+
+outputs:
+  arch:
+    description: >-
+      x86_64 on windows and linux; universal on macos, matching the arch-less
+      macos keys of the .gdextension
+    value: ${{ steps.resolve.outputs.arch }}
+
+runs:
+  using: composite
+  steps:
+    - id: resolve
+      shell: bash
+      env:
+        ARCH: ${{ inputs.arch != '' && inputs.arch || (inputs.platform == 'macos' && 'universal' || 'x86_64') }}
+      run: |
+        echo "arch=$ARCH" >> "$GITHUB_OUTPUT"

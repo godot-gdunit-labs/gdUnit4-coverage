@@ -1,0 +1,378 @@
+# Builds "gdcov" (godot-coverage) — the patched Godot editor build (target=editor)
+# that records GDScript line hits in-process (see
+# docs/technical-design/PATCHED_ENGINE_COVERAGE.md). This is the reusable build
+# chain for every supported Godot version × platform: pick a version, get a
+# downloadable gdcov binary.
+name: Build gdcov
+
+on:
+  workflow_dispatch:
+    inputs:
+      godot_version:
+        description: "Godot version to patch and build: a stable tag (e.g. 4.7.2-stable) or a release candidate (e.g. 4.8-rc1). Supported: the latest stable and release candidate of every minor since 4.7."
+        required: true
+        default: "4.7.2-stable"
+      platforms:
+        description: "Comma-separated platforms to build. Default is all three: the plugin downloads the binary for the user's own platform, so every Godot version must ship the complete set. Narrow it only to iterate on one platform - the release then reports itself incomplete."
+        required: true
+        default: "windows,linux,macos"
+
+concurrency:
+  group: build-runner-${{ inputs.godot_version }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  # Turn the comma-separated `platforms` input into a JSON matrix and resolve
+  # the Godot source commit and version status of the requested version.
+  configure:
+    name: resolve godot source
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.set.outputs.matrix }}
+      ref: ${{ steps.source.outputs.ref }}
+      status: ${{ steps.source.outputs.status }}
+      minor: ${{ steps.source.outputs.minor }}
+    steps:
+      # Caches saved by a run belong to its ref; only the default branch's are reusable.
+      - name: Check cache scope
+        if: github.ref != format('refs/heads/{0}', github.event.repository.default_branch)
+        shell: bash
+        env:
+          REF: ${{ github.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: echo "::warning::dispatched from $REF, not $DEFAULT_BRANCH - the SCons object caches of this run stay in that ref's scope and are not reused by later builds from $DEFAULT_BRANCH"
+
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - id: config
+        uses: ./.github/actions/ci-config
+
+      # Stable versions are tags of godotengine/godot. Release candidates are
+      # published only in godotengine/godot-builds, whose release notes name
+      # the commit they were built from; the build then sets
+      # GODOT_VERSION_STATUS so the runner reports the same version status
+      # (e.g. "rc1") as the official build.
+      - id: source
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.godot_version }}
+        run: |
+          if [[ "$VERSION" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?-stable$ ]]; then
+            echo "ref=$VERSION" >> "$GITHUB_OUTPUT"
+            echo "status=stable" >> "$GITHUB_OUTPUT"
+          elif [[ "$VERSION" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?-(rc[0-9]+)$ ]]; then
+            status="${BASH_REMATCH[2]}"
+            body=$(gh release view "$VERSION" --repo godotengine/godot-builds --json body --jq .body) \
+              || { echo "::error::no godotengine/godot-builds release '$VERSION'"; exit 1; }
+            ref=$(grep -oE 'Built from commit \[[0-9a-f]{40}\]' <<< "$body" | grep -oE '[0-9a-f]{40}' | head -1)
+            test -n "$ref" || { echo "::error::the godot-builds release '$VERSION' names no source commit"; exit 1; }
+            echo "ref=$ref" >> "$GITHUB_OUTPUT"
+            echo "status=$status" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::unsupported version '$VERSION' (expected <major>.<minor>[.<patch>]-stable or -rc<n>)"
+            exit 1
+          fi
+          echo "minor=$(cut -d. -f1-2 <<< "${VERSION%%-*}")" >> "$GITHUB_OUTPUT"
+      - id: set
+        shell: bash
+        env:
+          SEL: ${{ inputs.platforms }}
+          RUNNERS: ${{ steps.config.outputs.gdcov-runners }}
+        run: |
+          sel="$SEL"
+          runner() { jq -r --arg p "$1" '.[$p]' <<< "$RUNNERS"; }
+          # A typo must fail loudly - a silently ignored name would build (and
+          # publish) fewer platforms than asked for.
+          for name in $(echo "$sel" | tr ',' ' '); do
+            case "$name" in windows|linux|macos) ;; *) echo "::error::unknown platform '$name' (expected windows, linux, macos)"; exit 1 ;; esac
+          done
+          include=""
+          add() { include="${include:+$include,}$1"; }
+          add_platform() {
+            printf -v entry '{"platform":"%s","runner":"%s","scons_platform":"%s","arch":"%s","bin":"%s","ext":"%s"}' \
+              "$1" "$2" "$3" "$4" "$5" "$6"
+            add "$entry"
+          }
+          case ",$sel," in *,windows,*) add_platform windows "$(runner windows)" windows x86_64 godot.windows.editor.x86_64.exe .exe ;; esac
+          case ",$sel," in *,linux,*)   add_platform linux "$(runner linux)" linuxbsd x86_64 godot.linuxbsd.editor.x86_64 "" ;; esac
+          # macos builds both architectures: arm64 natively, x86_64 (Intel Macs)
+          # cross-compiled on the same Apple Silicon runner.
+          case ",$sel," in *,macos,*)   add_platform macos "$(runner macos)" macos arm64 godot.macos.editor.arm64 ""
+                                        add_platform macos "$(runner macos)" macos x86_64 godot.macos.editor.x86_64 "" ;; esac
+          echo "matrix={\"include\":[$include]}" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: configure
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.configure.outputs.matrix) }}
+    runs-on: ${{ matrix.runner }}
+    name: build gdcov ${{ matrix.platform }}-${{ matrix.arch }} (${{ inputs.godot_version }})
+    env:
+      GDCOV_GODOT_VERSION: ${{ inputs.godot_version }}
+      GODOT_MINOR: ${{ needs.configure.outputs.minor }}
+      GODOT_REF: ${{ needs.configure.outputs.ref }}
+      PLATFORM: ${{ matrix.platform }}
+      ARCH: ${{ matrix.arch }}
+      SCONS_PLATFORM: ${{ matrix.scons_platform }}
+      BIN_NAME: ${{ matrix.bin }}
+      EXT: ${{ matrix.ext }}
+    # Hard cap so a stuck compile can never burn hours of CI (matches Godot's own
+    # windows_builds.yml). A cold build is ~75 min; leave headroom.
+    timeout-minutes: 120
+    steps:
+      # Keep LF endings so the LF engine patch applies to the LF Godot source
+      # (windows-latest defaults to core.autocrlf=true, which breaks git apply).
+      - name: Force LF line endings
+        shell: bash
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+
+      # This repo — only the engine patch is needed from here.
+      - name: Checkout this repository (for the engine patch)
+        uses: actions/checkout@v7
+        with:
+          path: coverage-src
+          persist-credentials: false
+
+      # The Godot engine source at the requested tag.
+      - name: Checkout Godot ${{ inputs.godot_version }}
+        uses: actions/checkout@v7
+        with:
+          repository: godotengine/godot
+          ref: ${{ needs.configure.outputs.ref }}
+          path: godot
+          persist-credentials: false
+
+      # One patch per Godot minor (engine-patch/<major>.<minor>/), so a minor
+      # whose engine code moved gets its own patch without touching the others.
+      - name: Apply coverage engine patch
+        working-directory: godot
+        shell: bash
+        run: |
+          patch="../coverage-src/engine-patch/$GODOT_MINOR/gdcov-coverage-mode.patch"
+          test -f "$patch" || { echo "::error::no engine patch for Godot $GODOT_MINOR - add engine-patch/$GODOT_MINOR/gdcov-coverage-mode.patch"; exit 1; }
+          git apply --verbose --ignore-whitespace "$patch"
+          git --no-pager diff --stat
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install SCons
+        shell: bash
+        # zstandard: Godot 4.8 needs it to generate sources at build time.
+        run: python -m pip install "scons==4.11.1" zstandard
+
+      # D3D12 SDK components (Windows only, same script Godot's own CI uses):
+      # d3d12=yes gives the runner the WARP software rasterizer, so gdcov can
+      # render on GPU-less machines (CI runners, VMs) without Mesa hacks.
+      - name: Download Direct3D 12 SDK components
+        if: matrix.platform == 'windows'
+        working-directory: godot
+        shell: bash
+        run: python ./misc/scripts/install_d3d12_sdk_windows.py
+
+      # Linux build dependencies (the editor build links the standard
+      # X11/audio/GL stack). accesskit is disabled so no extra SDKs.
+      - name: Install Linux build deps
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config \
+            libx11-dev libxcursor-dev libxinerama-dev libgl1-mesa-dev libglu1-mesa-dev \
+            libasound2-dev libpulse-dev libudev-dev libxi-dev libxrandr-dev
+
+      # Vulkan SDK (MoltenVK), same script Godot's own CI uses: the macOS
+      # build fails at SCons configure time without it ("MoltenVK SDK
+      # installation directory not found") - Vulkan/MoltenVK stays a
+      # required renderer backend even though Metal is also available.
+      - name: Install Vulkan SDK (macOS)
+        if: matrix.platform == 'macos'
+        working-directory: godot
+        shell: bash
+        run: sh misc/scripts/install_vulkan_sdk_macos.sh
+
+      # SCons object cache, mirroring godotengine/godot's own CI: a rolling
+      # per-run key means every run SAVES an updated cache, and the prefix
+      # restore-keys pull in the newest prior cache. (An immutable key would
+      # only ever save the first cold build.) First build of a version is cold;
+      # repeat builds copy cached objects instead of recompiling. Restore and
+      # save are separate steps because actions/cache only saves when the whole
+      # job succeeds: a cold build that fails or is cancelled late would
+      # otherwise throw away everything compiled so far (a cold macOS build is
+      # the single most expensive thing in this repo's CI).
+      - name: Restore SCons object cache
+        uses: actions/cache/restore@v6
+        with:
+          path: godot/.scons_cache
+          key: scons-editor-${{ matrix.platform }}-${{ matrix.arch }}-${{ inputs.godot_version }}-${{ github.run_id }}
+          restore-keys: |
+            scons-editor-${{ matrix.platform }}-${{ matrix.arch }}-${{ inputs.godot_version }}-
+            scons-editor-${{ matrix.platform }}-${{ matrix.arch }}-
+
+      - name: Build patched runner (editor)
+        working-directory: godot
+        shell: bash
+        env:
+          # Cache the detected MSVC environment so SCons skips re-probing it.
+          SCONS_CACHE_MSVC_CONFIG: "true"
+          GODOT_VERSION_STATUS: ${{ needs.configure.outputs.status }}
+        run: |
+          # target=editor: gdUnit4 and its test suites reference editor classes
+          # (EditorInterface, EditorSettings, ...); a template build fails to
+          # compile them and the test run aborts. Editor builds also always allow
+          # --path and -s, so no disable_path_overrides flag is needed.
+          # d3d12=yes on Windows: enables the WARP software-rendering fallback
+          # (see the D3D12 SDK step above); other platforms ignore the flag.
+          if [ "$PLATFORM" = "windows" ]; then d3d12_flag=yes; else d3d12_flag=no; fi
+          scons platform="$SCONS_PLATFORM" target=editor arch="$ARCH" \
+            accesskit=no d3d12=$d3d12_flag debug_symbols=no redirect_build_objects=no \
+            cache_path="$GITHUB_WORKSPACE/godot/.scons_cache" cache_limit=4 \
+            -j"$(nproc 2>/dev/null || sysctl -n hw.ncpu)"
+
+      - name: Save SCons object cache
+        if: always()
+        uses: actions/cache/save@v6
+        with:
+          path: godot/.scons_cache
+          key: scons-editor-${{ matrix.platform }}-${{ matrix.arch }}-${{ inputs.godot_version }}-${{ github.run_id }}
+
+      # MIT requires the copyright + permission notice to accompany copies of
+      # Godot Engine (gdcov is a compiled substantial portion of it): zip the binary together with LICENSE.txt/COPYRIGHT.txt fetched
+      # straight from the tagged source, instead of shipping the raw exe.
+      # unzip is what the in-editor downloader (coverage_runner_downloader.cpp)
+      # and the CI test setup both expect.
+      # Zipped in Python (zipfile is stdlib, already on PATH via setup-python
+      # above) instead of shelling out to `zip` - windows-latest has no `zip`
+      # binary, only linux/macos runners do.
+      - name: Stage gdcov binary + Godot license notices
+        shell: bash
+        run: |
+          mkdir -p out stage
+          # Version-named inside the zip so it's already correct once
+          # extracted - GdUnit4CoverageRunner verifies gdcov by filename alone.
+          gdcov_name="gdcov-$GDCOV_GODOT_VERSION$EXT"
+          cp "godot/bin/$BIN_NAME" "stage/$gdcov_name"
+          curl -fsSL "https://raw.githubusercontent.com/godotengine/godot/$GODOT_REF/LICENSE.txt" -o stage/LICENSE.txt
+          curl -fsSL "https://raw.githubusercontent.com/godotengine/godot/$GODOT_REF/COPYRIGHT.txt" -o stage/COPYRIGHT.txt
+          zip_name="gdcov-$GDCOV_GODOT_VERSION-$PLATFORM-$ARCH.zip"
+          python -c "
+          import zipfile
+          with zipfile.ZipFile('out/$zip_name', 'w', zipfile.ZIP_DEFLATED) as z:
+              z.write('stage/$gdcov_name', '$gdcov_name')
+              z.write('stage/LICENSE.txt', 'LICENSE.txt')
+              z.write('stage/COPYRIGHT.txt', 'COPYRIGHT.txt')
+              print(z.namelist())
+          "
+
+      - name: Upload gdcov artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: gdcov-${{ inputs.godot_version }}-${{ matrix.platform }}-${{ matrix.arch }}
+          path: out/*
+          if-no-files-found: error
+          retention-days: 14
+
+  # Durable publication: workflow artifacts expire after 14 days, so every
+  # successful build refreshes the per-version `gdcov-<godot_version>`
+  # GitHub release of this repository, the fetch point for the CI tests, the
+  # release manifest and the in-editor downloader. Assets are named
+  # gdcov-<version>-<platform>-<arch>.zip (binary + Godot's
+  # LICENSE.txt/COPYRIGHT.txt); SHA256SUMS keeps one line per asset and
+  # merges across partial-platform runs (a windows-only rebuild must not
+  # drop the linux checksum line).
+  publish:
+    name: publish gdcov-${{ inputs.godot_version }}
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: gdcov-${{ inputs.godot_version }}
+      VERSION: ${{ inputs.godot_version }}
+    steps:
+      - name: Download gdcov artifacts of this run
+        uses: actions/download-artifact@v8
+        with:
+          pattern: gdcov-*
+          path: artifacts
+
+      # Each artifact already contains exactly one correctly-named file (the
+      # zip staged above), so this is a flat copy - no per-file renaming.
+      - name: Stage release assets
+        shell: bash
+        run: |
+          mkdir -p assets
+          for dir in artifacts/gdcov-*; do
+            cp "$dir"/* assets/
+          done
+          ls -la assets
+
+      - name: Merge SHA256SUMS with existing release assets
+        shell: bash
+        run: |
+          # Keep checksum lines of assets NOT rebuilt in this run (partial
+          # platform selections), replace the rebuilt ones. Binary-mode
+          # format (`hash *name`) throughout: `sha256sum -c` then reads the
+          # file in binary mode on every platform (a text-mode read on
+          # windows could CRLF-translate the binary and mismatch).
+          mkdir -p old
+          gh release download "$TAG" --pattern SHA256SUMS --dir old || true
+          touch old/SHA256SUMS
+          (cd assets && sha256sum -b -- *) > new-sums
+          awk '{sub(/^\*/, "", $NF); print $NF}' new-sums > new-names
+          grep -v -F -f new-names old/SHA256SUMS > merged-sums || true
+          cat new-sums >> merged-sums
+          sort -k2 merged-sums > assets/SHA256SUMS
+          cat assets/SHA256SUMS
+
+      - name: Create release if missing and upload assets
+        shell: bash
+        run: |
+          if ! gh release view "$TAG" > /dev/null 2>&1; then
+            notes="Patched-Godot gdcov runner binaries for Godot $VERSION, built by the Build gdcov workflow."
+            notes="$notes See docs/technical-design/PATCHED_ENGINE_COVERAGE.md. Checksums: SHA256SUMS."
+            gh release create "$TAG" --prerelease \
+              --title "gdcov $VERSION (coverage runner binaries)" \
+              --notes "$notes"
+          fi
+          gh release upload "$TAG" assets/* --clobber
+
+      # A partial run (narrowed platforms) is legitimate while iterating on one
+      # platform, but the release is only shippable with every platform: flag it
+      # here rather than discovering it when release.yml refuses to tag. Checked
+      # out last: it only needs the check script, and checkout cleans the
+      # workspace, so it must come after everything that stages files.
+      - name: Checkout the manifest script
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts
+          persist-credentials: false
+
+      - name: Report release completeness
+        shell: bash
+        run: |
+          mkdir -p "sums/$TAG"
+          gh release download "$TAG" --pattern SHA256SUMS --dir "sums/$TAG" --clobber
+          if python scripts/build_gdcov_manifest.py --check sums > check.log 2>&1; then
+            echo "### $TAG is complete" >> "$GITHUB_STEP_SUMMARY"
+          else
+            msg=$(sed 's/^error: //' check.log | head -1)
+            echo "::warning::$TAG is INCOMPLETE and cannot be released yet: $msg"
+            printf '### %s is INCOMPLETE\n\n%s\n' "$TAG" "$msg" >> "$GITHUB_STEP_SUMMARY"
+          fi

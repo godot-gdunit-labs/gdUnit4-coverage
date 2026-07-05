@@ -1,0 +1,131 @@
+# Verifies every pull request on all platforms. GDScript, YAML and the
+# workflows are linted by the organization formatting checks.
+name: ci-pr
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: ci-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  # Keep in sync with the local dev setup.
+  CLANG_FORMAT_VERSION: "22.1.5"
+
+jobs:
+  # A pull request that only changes documentation skips the build and tests,
+  # while `result` still reports, so it can be a required check.
+  configure:
+    name: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code-changed: ${{ steps.changes.outputs.code-changed }}
+      godot-versions: ${{ steps.config.outputs.godot-versions }}
+      godot-cpp-ref: ${{ steps.config.outputs.godot-cpp-ref }}
+      runners: ${{ steps.config.outputs.runners }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - id: config
+        uses: ./.github/actions/ci-config
+
+      - id: changes
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          code_changed=true
+          if [ -n "$PR_NUMBER" ]; then
+            files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" --jq '.[].filename')
+            if ! grep -qvE '^docs/|\.md$' <<< "$files"; then
+              code_changed=false
+              echo "::notice::documentation-only change, build and tests skipped"
+            fi
+          fi
+          echo "code-changed=$code_changed" >> "$GITHUB_OUTPUT"
+
+  lint:
+    name: lint c++ and python
+    needs: configure
+    if: needs.configure.outputs.code-changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install linters
+        run: python -m pip install "clang-format==${CLANG_FORMAT_VERSION}"
+
+      - name: clang-format check (src/)
+        run: find src \( -name '*.cpp' -o -name '*.h' \) -print0 | xargs -0 clang-format --dry-run --Werror
+
+      - name: python syntax check (scripts/)
+        run: python -m py_compile scripts/*.py
+
+  # One call per platform, so the run graph shows each platform's build with
+  # its test jobs, and a slow platform never holds up another.
+  windows:
+    needs: configure
+    if: needs.configure.outputs.code-changed == 'true'
+    uses: ./.github/workflows/ci-platform-tests.yml
+    with:
+      platform: windows
+      runner: ${{ fromJSON(needs.configure.outputs.runners).windows }}
+      godot-versions: ${{ needs.configure.outputs.godot-versions }}
+      godot-cpp-ref: ${{ needs.configure.outputs.godot-cpp-ref }}
+
+  linux:
+    needs: configure
+    if: needs.configure.outputs.code-changed == 'true'
+    uses: ./.github/workflows/ci-platform-tests.yml
+    with:
+      platform: linux
+      runner: ${{ fromJSON(needs.configure.outputs.runners).linux }}
+      godot-versions: ${{ needs.configure.outputs.godot-versions }}
+      godot-cpp-ref: ${{ needs.configure.outputs.godot-cpp-ref }}
+
+  macos:
+    needs: configure
+    if: needs.configure.outputs.code-changed == 'true'
+    uses: ./.github/workflows/ci-platform-tests.yml
+    with:
+      platform: macos
+      runner: ${{ fromJSON(needs.configure.outputs.runners).macos }}
+      godot-versions: ${{ needs.configure.outputs.godot-versions }}
+      godot-cpp-ref: ${{ needs.configure.outputs.godot-cpp-ref }}
+
+  # The one stable check name for branch protection: the job names above
+  # change with the Godot versions.
+  result:
+    needs: [configure, lint, windows, linux, macos]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check the results of all jobs
+        shell: bash
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          echo "job results: $RESULTS"
+          if jq -e 'any(. == "failure" or . == "cancelled")' <<< "$RESULTS" > /dev/null; then
+            echo "::error::at least one CI job failed or was cancelled"
+            exit 1
+          fi

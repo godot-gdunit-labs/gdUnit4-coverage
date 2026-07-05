@@ -1,0 +1,212 @@
+# Release packaging: builds the addon zip and the gdcov download manifest.
+#
+# - Tag push (v*): the tagged commit must be on main, which only takes pull
+#   requests verified by ci-pr, so the release builds the libs without testing
+#   again. Creates a DRAFT release with the addon zip + manifest.json,
+#   published by a human.
+# - workflow_dispatch: dry run - packaging + manifest artifacts only, no
+#   release.
+#
+# The addon zip ships the GDScript plugin plus BOTH extension lib targets
+# per platform (windows, linux, macos): the .gdextension manifest maps
+# editor/debug runs onto the template_debug lib, exported release games onto
+# template_release - with only release libs the editor would fail to load
+# the extension.
+#
+# gdcov (the patched engine runner, 50-150 MB per platform) is deliberately
+# NOT in the zip: manifest.json points the in-editor "Setup Coverage
+# Runner" command at the per-version gdcov-<godot_version> releases of this
+# repository, published by build-coverage-runner.yml.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      platforms:
+        description: >-
+          Dry-run only: JSON array of platforms to build (e.g. '["macos"]').
+          Ignored on a tag push, which always builds all three.
+        required: false
+        default: '["windows", "linux", "macos"]'
+
+permissions:
+  contents: read
+
+jobs:
+  configure:
+    name: verify tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      platforms: ${{ steps.platforms.outputs.platforms }}
+      godot-cpp-ref: ${{ steps.config.outputs.godot-cpp-ref }}
+      runners: ${{ steps.config.outputs.runners }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            .github
+            addons/gdunit4_coverage/plugin.cfg
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - id: config
+        uses: ./.github/actions/ci-config
+
+      - id: platforms
+        shell: bash
+        env:
+          PLATFORMS: ${{ github.event_name == 'workflow_dispatch' && inputs.platforms || '["windows", "linux", "macos"]' }}
+          RUNNERS: ${{ steps.config.outputs.runners }}
+        run: |
+          unknown=$(jq -nc --argjson sel "$PLATFORMS" --argjson runners "$RUNNERS" '$sel - ($runners | keys)')
+          test "$unknown" = "[]" || { echo "::error::unknown platforms $unknown"; exit 1; }
+          echo "platforms=$(jq -c . <<< "$PLATFORMS")" >> "$GITHUB_OUTPUT"
+
+      - name: Verify tag matches plugin.cfg version
+        if: github.ref_type == 'tag'
+        shell: bash
+        run: |
+          cfg_version=$(sed -n 's/^version="\(.*\)"$/\1/p' addons/gdunit4_coverage/plugin.cfg)
+          tag_version="${GITHUB_REF_NAME#v}"
+          if [ "$cfg_version" != "$tag_version" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match plugin.cfg version $cfg_version"
+            exit 1
+          fi
+
+      - name: Verify the tagged commit is on the default branch
+        if: github.ref_type == 'tag'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          status=$(gh api "repos/$GITHUB_REPOSITORY/compare/$DEFAULT_BRANCH...$GITHUB_SHA" --jq .status)
+          case "$status" in identical|behind) ;; *)
+            echo "::error::$GITHUB_REF_NAME ($GITHUB_SHA) is not on $DEFAULT_BRANCH"; exit 1 ;;
+          esac
+
+  build:
+    needs: configure
+    strategy:
+      fail-fast: true
+      matrix:
+        platform: ${{ fromJSON(needs.configure.outputs.platforms) }}
+    name: build ${{ matrix.platform }}
+    runs-on: ${{ fromJSON(needs.configure.outputs.runners)[matrix.platform] }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/build-extension
+        with:
+          platform: ${{ matrix.platform }}
+          godot-cpp-ref: ${{ needs.configure.outputs.godot-cpp-ref }}
+          upload: "true"
+
+  package:
+    name: package addon
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # The extension libs built (warnings-as-errors) from this very commit.
+      - name: Download extension libs (all platforms)
+        uses: actions/download-artifact@v8
+        with:
+          pattern: extension-libs-*
+          merge-multiple: true
+          path: libs
+
+      - name: Assemble addon zip
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          [ "${GITHUB_REF_TYPE}" = "tag" ] || version="dev-${GITHUB_SHA::8}"
+
+          dest="dist/addons/gdunit4_coverage"
+          zip_name="gdUnit4-coverage-$version.zip"
+          mkdir -p "$dest/bin"
+          # GDScript plugin + manifests. No *.uid files: they are
+          # gitignored in this repo (absent from the CI checkout) - Godot
+          # regenerates them on first import. The bin/ dir in the checkout
+          # holds local build junk (.lib/.exp/TMP), so libs come
+          # exclusively from the CI artifacts.
+          cp addons/gdunit4_coverage/*.gd              addons/gdunit4_coverage/plugin.cfg              addons/gdunit4_coverage/gdunit4_coverage.gdextension              "$dest/"
+          # A dry run may cover fewer platforms; macOS libs are .framework directories.
+          shopt -s nullglob
+          libs=(libs/*.dll libs/*.so libs/*.framework)
+          test ${#libs[@]} -gt 0 || { echo "::error::no extension libs downloaded"; exit 1; }
+          cp -r "${libs[@]}" "$dest/bin/"
+          # MIT requires the copyright/permission notices to travel with
+          # redistributed copies, including the statically linked godot-cpp.
+          cp LICENSE THIRD_PARTY_NOTICES.md "$dest/"
+          (cd dist && zip -r "../$zip_name" addons)
+          unzip -l "$zip_name"
+
+      # manifest.json: godot version -> platform-arch -> gdcov url+sha256,
+      # generated from the SHA256SUMS of every gdcov-* release of this
+      # repository. Never ship a plugin release whose downloader would have
+      # no gdcov for some user's platform: the manifest build fails if any
+      # release lacks a required platform. Runs on dry runs too (read-only),
+      # so a missing build shows up before anyone tags.
+      - name: Build gdcov download manifest
+        shell: bash
+        run: |
+          mkdir -p sums
+          tags=$(gh release list --limit 100 --json tagName --jq '.[].tagName | select(startswith("gdcov-"))')
+          test -n "$tags" || { echo "::error::no gdcov-* releases found on $GH_REPO - dispatch build-coverage-runner.yml first"; exit 1; }
+          for tag in $tags; do
+            gh release download "$tag" --pattern SHA256SUMS --dir "sums/$tag"
+          done
+          python scripts/build_gdcov_manifest.py sums "$GH_REPO" manifest.json
+          cat manifest.json
+
+      - name: Upload packaging artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-package
+          path: |
+            gdUnit4-coverage-*.zip
+            manifest.json
+          if-no-files-found: error
+          retention-days: 14
+
+  # Separate job so only the release step holds a write token.
+  publish:
+    name: publish draft release
+    needs: package
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Download packaging artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: release-package
+          path: release-package
+
+      - name: Create draft release
+        shell: bash
+        run: |
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
+            --title "gdUnit4 Coverage ${GITHUB_REF_NAME#v}" \
+            --generate-notes \
+            release-package/*.zip release-package/manifest.json
+          echo "Draft release $GITHUB_REF_NAME created - review and publish manually."

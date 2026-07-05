@@ -1,0 +1,141 @@
+# Keeps the build caches of the main scope alive: every ref can restore them,
+# and a cache expires after 7 days without access (a restore is an access).
+# - godot-cpp: used by the extension build; a miss rebuilds it. A push to main
+#   that changes the cache key builds the new key right away.
+# - gdcov: the SCons caches of build-coverage-runner.yml, the newest per
+#   platform, arch and Godot minor of engine-patch/; a miss is not rebuilt.
+name: cache-warm
+
+on:
+  schedule:
+    # Twice a week: a weekly run would sit at the 7-day limit.
+    - cron: "23 4 * * 1,4"
+  push:
+    branches: [main]
+    paths:
+      - .github/ci-config.json
+      - .github/actions/build-extension/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: cache-warm-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # One gdcov job per platform and minor: macOS restores both archs in one job.
+  configure:
+    name: list caches
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      godot-cpp-ref: ${{ steps.config.outputs.godot-cpp-ref }}
+      runners: ${{ steps.config.outputs.runners }}
+      platforms: ${{ steps.list.outputs.platforms }}
+      gdcov-matrix: ${{ steps.list.outputs.matrix }}
+      gdcov-count: ${{ steps.list.outputs.count }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            .github
+            engine-patch
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - id: config
+        uses: ./.github/actions/ci-config
+
+      - id: list
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          MAIN_REF: refs/heads/${{ github.event.repository.default_branch }}
+          GDCOV_RUNNERS: ${{ steps.config.outputs.gdcov-runners }}
+          RUNNERS: ${{ steps.config.outputs.runners }}
+        run: |
+          minors=$(find engine-patch -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | grep -E '^[0-9]+[.][0-9]+$' | jq -R . | jq -sc .)
+          echo "supported minors: $minors"
+          matrix=$(gh api --paginate "repos/$REPO/actions/caches?ref=$MAIN_REF&key=scons-editor-&per_page=100" \
+              --jq '.actions_caches[] | {key, created_at}' \
+            | jq -sc --argjson minors "$minors" --argjson runners "$GDCOV_RUNNERS" '
+              map(. + (.key | capture("^scons-editor-(?<platform>[a-z]+)-(?<arch>[a-z0-9_]+)-(?<version>.+)-(?<run>[0-9]+)$")))
+              | map(.minor = (.version | capture("^(?<m>[0-9]+[.][0-9]+)").m))
+              | map(select(.minor as $m | $minors | index($m)))
+              | group_by([.platform, .arch, .minor]) | map(max_by(.created_at))
+              | group_by([.platform, .minor])
+              | map({
+                  platform: .[0].platform,
+                  minor: .[0].minor,
+                  # Windows caches have their own cache version: restore on the runner of the platform.
+                  runner: $runners[.[0].platform],
+                  key1: .[0].key,
+                  key2: (.[1].key // "")
+                })')
+          echo "$matrix" | jq .
+          {
+            echo "matrix=$matrix"
+            echo "count=$(jq length <<< "$matrix")"
+            echo "platforms=$(jq -c 'keys' <<< "$RUNNERS")"
+          } >> "$GITHUB_OUTPUT"
+
+  godot-cpp:
+    needs: configure
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ${{ fromJSON(needs.configure.outputs.platforms) }}
+    name: warm godot-cpp ${{ matrix.platform }}
+    runs-on: ${{ fromJSON(needs.configure.outputs.runners)[matrix.platform] }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Restore or rebuild the godot-cpp build cache
+        id: build
+        uses: ./.github/actions/build-extension
+        with:
+          platform: ${{ matrix.platform }}
+          godot-cpp-ref: ${{ needs.configure.outputs.godot-cpp-ref }}
+          skip-build-on-cache-hit: "true"
+
+      - name: Report
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          RESULT: ${{ steps.build.outputs.cache-hit == 'true' && 'hit, access refreshed' || 'miss, rebuilt and saved' }}
+        run: |
+          echo "godot-cpp cache ($PLATFORM): $RESULT"
+
+  gdcov:
+    needs: configure
+    if: needs.configure.outputs.gdcov-count != '0'
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.configure.outputs.gdcov-matrix) }}
+    name: warm gdcov ${{ matrix.platform }} (${{ matrix.minor }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      # The path is part of the cache version: keep it as in build-coverage-runner.yml.
+      - name: Restore ${{ matrix.key1 }}
+        uses: actions/cache/restore@v6
+        with:
+          path: godot/.scons_cache
+          key: ${{ matrix.key1 }}
+          fail-on-cache-miss: true
+
+      - name: Restore ${{ matrix.key2 }}
+        if: matrix.key2 != ''
+        uses: actions/cache/restore@v6
+        with:
+          path: godot/.scons_cache
+          key: ${{ matrix.key2 }}
+          fail-on-cache-miss: true
