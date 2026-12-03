@@ -189,5 +189,6 @@ Keep external dependencies minimal:
    extension version
 2. Push a `v<version>` tag: `.github/workflows/release.yml` verifies the tagged commit,
    builds the addon zip for all platforms and the `gdcov` download manifest, and creates a
-   draft GitHub release
+   draft GitHub release with notes generated from the merged pull requests, grouped by their
+   labels as configured in `.github/release.yml`
 3. Review the draft release and publish it
