@@ -1,0 +1,24 @@
+# Categories of the release notes GitHub generates for a draft release.
+changelog:
+  exclude:
+    labels:
+      - "Exclude from release notes"
+
+  categories:
+    - title: Improvements
+      labels:
+        - enhancement
+        - improvement
+    - title: Bug Fixes
+      labels:
+        - bug
+    - title: Documentation
+      labels:
+        - documentation
+    - title: CI/PR Workflow
+      labels:
+        - CI
+        - github_actions
+    - title: Other Changes
+      labels:
+        - "*"
