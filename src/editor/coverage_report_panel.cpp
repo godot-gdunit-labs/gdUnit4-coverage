@@ -500,6 +500,11 @@ void GdUnit4CoverageReportPanel::finish_run(bool p_report_updated) {
 	set_cards_previous(false);
 	if (current_report.is_empty()) {
 		show_empty_report();
+		if (run_report_updated) {
+			// Stays after the banner hides itself.
+			report_stamp->set_text("empty coverage report - no script was tracked, the filters exclude every script (Project Settings > Gdunit4 Coverage > Filter)");
+			godot::UtilityFunctions::print(godot::vformat("gdUnit4 Coverage: %s", settings::no_tracked_scripts_hint()));
+		}
 	}
 	update_run_banner();
 	schedule_banner_hide();
@@ -610,6 +615,11 @@ void GdUnit4CoverageReportPanel::update_run_banner() {
 		tint = get_theme_color("disabled_font_color", "Editor");
 		run_banner_title->set_text("Coverage run stopped");
 		run_banner_detail->set_text(godot::vformat("[color=#%s]No report was written - the previous report is unchanged.[/color]", secondary));
+	} else if (run_report_updated && current_report.is_empty()) {
+		icon = "StatusWarning";
+		tint = get_theme_color("warning_color", "Editor");
+		run_banner_title->set_text("Coverage run finished with an empty report");
+		run_banner_detail->set_text(godot::vformat("[color=#%s]No script was tracked - the filters exclude every script.\nChange them in Project Settings > Gdunit4 Coverage > Filter, the Output panel lists the active filters.[/color]", secondary));
 	} else if (!run_report_updated) {
 		icon = "StatusWarning";
 		tint = get_theme_color("warning_color", "Editor");

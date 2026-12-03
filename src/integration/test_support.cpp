@@ -135,6 +135,10 @@ godot::PackedStringArray GdUnit4CoverageTestSupport::default_exclude_paths() {
 	return settings::default_exclude_paths();
 }
 
+godot::String GdUnit4CoverageTestSupport::no_tracked_scripts_hint() {
+	return settings::no_tracked_scripts_hint();
+}
+
 bool GdUnit4CoverageTestSupport::consume_session_mode() {
 	return GdUnit4Coverage::consume_session_mode_file();
 }
@@ -161,6 +165,7 @@ void GdUnit4CoverageTestSupport::_bind_methods() {
 	godot::ClassDB::bind_static_method(name, godot::D_METHOD("report_percent", "covered", "total"), &GdUnit4CoverageTestSupport::report_percent);
 	godot::ClassDB::bind_static_method(name, godot::D_METHOD("report_delta", "before", "after"), &GdUnit4CoverageTestSupport::report_delta);
 	godot::ClassDB::bind_static_method(name, godot::D_METHOD("default_exclude_paths"), &GdUnit4CoverageTestSupport::default_exclude_paths);
+	godot::ClassDB::bind_static_method(name, godot::D_METHOD("no_tracked_scripts_hint"), &GdUnit4CoverageTestSupport::no_tracked_scripts_hint);
 	godot::ClassDB::bind_static_method(name, godot::D_METHOD("consume_session_mode"), &GdUnit4CoverageTestSupport::consume_session_mode);
 }
 

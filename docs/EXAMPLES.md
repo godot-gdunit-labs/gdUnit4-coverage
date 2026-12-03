@@ -72,7 +72,7 @@ Gdunit4 Coverage → Filter** or directly in `project.godot`:
 [gdunit4_coverage]
 
 filter/include_paths=PackedStringArray("res://src/")
-filter/exclude_paths=PackedStringArray("res://addons/", "res://examples/")
+filter/exclude_paths=PackedStringArray("res://addons/gdUnit4/", "res://addons/third_party_addon/", "res://examples/")
 ```
 
 Useful for focusing reports on core logic you actually maintain.

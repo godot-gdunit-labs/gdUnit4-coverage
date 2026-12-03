@@ -33,7 +33,8 @@ On a stock Godot binary the suites still run, but the tests that need recorded h
 skipped and no coverage report is written.
 
 The repository's `project.godot` deliberately differs from the plugin defaults:
-the visualization shows gutter and line colors with hit counts, and `addons/` is excluded.
+the visualization shows gutter and line colors with hit counts, and the gdUnit4 and
+gdUnit4 Coverage addons are excluded.
 
 After renaming or adding a `class_name`, refresh the class cache once with
 `gdcov-4.7.2-stable.exe --headless --path . --import`, otherwise the test discovery reports

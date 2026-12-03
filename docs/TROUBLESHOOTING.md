@@ -189,6 +189,24 @@ gutter.
 3. Open the [Coverage Report panel](USAGE.md#coverage-report-panel) to
    confirm what was actually tracked
 
+### Coverage Report Is Empty
+
+**Problem:** The coverage run finishes, but the report lists no script. The run banner says
+"Coverage run finished with an empty report" and the Output panel shows "No script was tracked".
+
+**Cause:** The include and exclude filters leave no script to track. By default the gdUnit4
+addon `res://addons/gdUnit4/` is excluded, so a project whose code lives there, such as the
+gdUnit4 project itself, tracks nothing.
+
+**Solution:** Change the filters in **Project Settings → Gdunit4 Coverage → Filter**. To
+measure an addon, remove its folder from `exclude_paths` and exclude only its tests:
+
+```ini
+[gdunit4_coverage]
+
+filter/exclude_paths=PackedStringArray("res://addons/gdUnit4/test/")
+```
+
 ### Coverage Looks Inaccurate
 
 **Possible causes:**

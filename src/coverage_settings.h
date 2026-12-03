@@ -12,6 +12,7 @@
 #include <godot_cpp/classes/project_settings.hpp>
 #include <godot_cpp/variant/color.hpp>
 #include <godot_cpp/variant/packed_string_array.hpp>
+#include <godot_cpp/variant/variant.hpp>
 
 namespace gdunit4_coverage {
 namespace settings {
@@ -96,25 +97,30 @@ inline constexpr const char *EXPORT_STAMP_FILE = "user://coverage/last_export.st
 // but not "res://src_old/a.gd".
 inline constexpr const char *INCLUDE_PATHS = "gdunit4_coverage/filter/include_paths";
 inline constexpr const char *EXCLUDE_PATHS = "gdunit4_coverage/filter/exclude_paths";
-inline constexpr const char *DEFAULT_EXCLUDE_PATH = "res://addons/";
+// The gdUnit4 framework: the default exclude filter keeps it out, other
+// addons of the project are measured.
+inline constexpr const char *DEFAULT_EXCLUDE_PATH = "res://addons/gdUnit4/";
 // The plugin's own folder: never tracked, whatever exclude_paths holds, so
 // the coverage tooling does not show up in the project's coverage.
 inline constexpr const char *PLUGIN_PATH = "res://addons/gdunit4_coverage/";
 
-// Default exclude filter: the addons and the gdUnit4 test folder
-// (res://<test lookup folder>/), so test code does not count as covered code.
+// Default exclude filter: the gdUnit4 addon, so the test framework does not
+// count as covered code.
 inline godot::PackedStringArray default_exclude_paths() {
 	godot::PackedStringArray paths;
 	paths.push_back(DEFAULT_EXCLUDE_PATH);
-	godot::ProjectSettings *project_settings = godot::ProjectSettings::get_singleton();
-	const godot::String folder = project_settings != nullptr
-			? godot::String(project_settings->get_setting(gdunit4::TEST_LOOKUP_FOLDER_SETTING, gdunit4::DEFAULT_TEST_LOOKUP_FOLDER))
-			: godot::String(gdunit4::DEFAULT_TEST_LOOKUP_FOLDER);
-	const godot::String trimmed = folder.strip_edges().trim_prefix("res://").trim_prefix("/").trim_suffix("/");
-	if (!trimmed.is_empty()) {
-		paths.push_back("res://" + trimmed + "/");
-	}
 	return paths;
+}
+
+// The hint for a coverage run that tracked no script, naming the active
+// filters.
+inline godot::String no_tracked_scripts_hint() {
+	godot::ProjectSettings *project_settings = godot::ProjectSettings::get_singleton();
+	const godot::PackedStringArray include_paths = project_settings->get_setting(INCLUDE_PATHS, godot::PackedStringArray());
+	const godot::PackedStringArray exclude_paths = project_settings->get_setting(EXCLUDE_PATHS, default_exclude_paths());
+	return godot::vformat("No script was tracked: the filters exclude every script (include_paths: [%s], exclude_paths: [%s]). "
+						  "Change them in Project Settings > Gdunit4 Coverage > Filter.",
+			godot::String(", ").join(include_paths), godot::String(", ").join(exclude_paths));
 }
 
 // How coverage is visualized in the script editor.

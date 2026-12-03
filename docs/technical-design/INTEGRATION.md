@@ -139,8 +139,7 @@ server, verifies the streamed events, the exported LCOV and the runner terminati
 
 - `gdunit4_coverage/export/lcov_path` — LCOV target path (default `user://coverage/coverage.lcov`)
 - `gdunit4_coverage/filter/include_paths` — `res://` prefixes to include (empty = all)
-- `gdunit4_coverage/filter/exclude_paths` — `res://` prefixes to exclude (default `res://addons/` and the gdUnit4 test folder,
-  `res://test/` unless `gdunit4/settings/test/test_lookup_folder` is changed)
+- `gdunit4_coverage/filter/exclude_paths` — `res://` prefixes to exclude (default `res://addons/gdUnit4/`)
 - `gdunit4_coverage/editor/show_coverage_gutter` — auto display after session (default `true`)
 
 ## Error Handling
