@@ -169,7 +169,9 @@ godot::Dictionary GdUnit4Coverage::hook_shutdown() {
 	save_export_stamp();
 
 	const godot::Dictionary summary = get_summary();
-	if (partial_session) {
+	if (collector.get_data().empty()) {
+		result["message"] = godot::vformat("Coverage: %s", settings::no_tracked_scripts_hint());
+	} else if (partial_session) {
 		result["message"] = godot::vformat("Partial coverage: %d/%d lines covered (%.1f%%), report merged into '%s'.",
 				int64_t(summary["lines_hit"]), int64_t(summary["lines_found"]), double(summary["coverage_percent"]), lcov_path);
 	} else {

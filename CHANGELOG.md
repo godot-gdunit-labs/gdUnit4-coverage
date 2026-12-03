@@ -5,6 +5,19 @@ All notable changes to gdUnit4 Coverage will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- The default exclude filter leaves out only the gdUnit4 addon `res://addons/gdUnit4/`, instead of the whole `res://addons/` folder and the
+  gdUnit4 test folder, so your own addons are measured. Add your test folder or third-party addons you do not want in the report to
+  `exclude_paths`.
+
+### Fixed
+
+- A coverage run that tracks no script, because the filters exclude every script, now says so in the run banner and in the Output panel,
+  naming the active filters, instead of ending with an empty report.
+
 ## [1.0.0] - 2026-12-03
 
 The first stable release of gdUnit4 Coverage: line, function and branch coverage for GDScript tests run with gdUnit4, recorded inside the

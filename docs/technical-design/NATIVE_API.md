@@ -53,6 +53,7 @@ A `RefCounted` with a private collector, so tests never touch the singleton that
 - Static: `report_percent(covered, total)` — the report panel's percentage of a metric, negative for 0 of 0
 - Static: `report_delta(before, after)` — the report panel's change text between two percentages
 - Static: `default_exclude_paths()` — the default of `gdunit4_coverage/filter/exclude_paths`
+- Static: `no_tracked_scripts_hint()` — the warning of a coverage run that tracked no script, naming the active filters
 - Static: `consume_session_mode()` — reads and deletes the one-shot session-mode file
 
 ## Project Settings
@@ -91,10 +92,8 @@ Tests are discovered with gdUnit4's own `GdUnitTestDiscoverer` (using `gdunit4/s
 
 - `gdunit4_coverage/filter/include_paths` (PackedStringArray, default `[]`) — `res://` path prefixes to track; empty tracks everything not excluded.
   A prefix matches whole path segments: `res://src` matches `res://src/a.gd`, not `res://src_old/a.gd`
-- `gdunit4_coverage/filter/exclude_paths` (PackedStringArray, default `["res://addons/",
-  "res://<test lookup folder>/"]`) — `res://` path prefixes excluded from tracking, matched the same way.
-  The second default entry is the gdUnit4 test folder (`gdunit4/settings/test/test_lookup_folder`,
-  `test` unless changed); it is left out when that setting is empty
+- `gdunit4_coverage/filter/exclude_paths` (PackedStringArray, default `["res://addons/gdUnit4/"]`) — `res://` path
+  prefixes excluded from tracking, matched the same way
 
 ### Visualization
 

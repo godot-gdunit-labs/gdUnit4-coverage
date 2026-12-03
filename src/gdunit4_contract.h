@@ -46,11 +46,6 @@ inline constexpr const char *INSPECTOR_CONTEXT_MENU_NODE = "contextMenu";
 inline constexpr const char *TOOLBAR_COMMAND_META = "GdUnitCommand";
 inline constexpr const char *STOP_COMMAND_ID = "Stop Test Session";
 
-// gdUnit4 project setting: the folder name its test suites live in
-// (GdUnitSettings.TEST_LOOKUP_FOLDER), empty when suites sit next to the code.
-inline constexpr const char *TEST_LOOKUP_FOLDER_SETTING = "gdunit4/settings/test/test_lookup_folder";
-inline constexpr const char *DEFAULT_TEST_LOOKUP_FOLDER = "test";
-
 // GdUnitEvent type ids of gdUnit4 v6, used until the installed GdUnitEvent
 // script reports its own values.
 inline constexpr int64_t DEFAULT_EVENT_TESTCASE_AFTER = 5;

@@ -155,10 +155,10 @@ starts the accumulation from scratch.
 ## Filtering What Gets Tracked
 
 Set the project settings `gdunit4_coverage/filter/include_paths` and
-`exclude_paths`. The default excludes are `res://addons/` and the
-gdUnit4 test folder (`res://<gdunit4/settings/test/test_lookup_folder>/`,
-`res://test/` unless changed), so test code does not count as covered
-code. The plugin's own folder `res://addons/gdunit4_coverage/` is never
+`exclude_paths`. The default exclude is the gdUnit4 addon `res://addons/gdUnit4/`, so the
+test framework does not count as covered code. Everything else is measured, your own addons
+below `res://addons/` included; add your test folder or third-party addons you do not want in
+the report to `exclude_paths`. The plugin's own folder `res://addons/gdunit4_coverage/` is never
 tracked, also when you replace the default excludes. A prefix matches whole path segments, so
 `res://src` covers `res://src/player.gd` but not
 `res://src_old/player.gd`. Untracked scripts get no per-line tracking
@@ -167,6 +167,9 @@ and do not appear in the report.
 Never tracked, independent of the filters: directories with a
 `.gdignore` file and nested projects (directories with their own
 `project.godot`) - the same folders the Godot editor skips.
+
+A coverage run that tracks no script at all ends with a warning in the run banner and in the
+Output panel, naming the active filters.
 
 ## API Reference
 

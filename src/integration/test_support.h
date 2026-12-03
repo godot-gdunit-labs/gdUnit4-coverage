@@ -68,6 +68,8 @@ public:
 
 	/// settings::default_exclude_paths.
 	static godot::PackedStringArray default_exclude_paths();
+	/// settings::no_tracked_scripts_hint.
+	static godot::String no_tracked_scripts_hint();
 
 	/// GdUnit4Coverage::consume_session_mode_file.
 	static bool consume_session_mode();
