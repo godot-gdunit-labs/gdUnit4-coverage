@@ -1,0 +1,57 @@
+name: Restore SCons cache
+description: >-
+  Restores the SCons object cache (CacheDir) of the default branch and, on
+  another ref, the cache of that ref on top. Pair it with scons-cache-save.
+
+inputs:
+  cache-name:
+    description: Cache name, unique per build configuration (platform, arch, ...)
+    required: true
+  path:
+    description: The CacheDir of the build; the same path has to go to scons-cache-save
+    required: true
+
+outputs:
+  cache-matched-key:
+    description: Key of the restored default branch cache, empty on a miss
+    value: ${{ steps.default.outputs.cache-matched-key }}
+
+# SCons stores every object under its build signature (sources, headers,
+# command line, compiler), so the cache key needs no compiler or flags: a
+# changed input misses only the affected objects.
+runs:
+  using: composite
+  steps:
+    # The run id, not the SHA, keeps the key unique: the scheduled cache-warm
+    # runs build the same SHA, and a key that exists already is not saved.
+    - name: Restore default branch cache
+      id: default
+      uses: actions/cache/restore@v6
+      continue-on-error: true
+      with:
+        path: ${{ inputs.path }}
+        key: ${{ inputs.cache-name }}|${{ github.event.repository.default_branch }}|${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: ${{ inputs.cache-name }}|${{ github.event.repository.default_branch }}|
+
+    # Left out of the local cache on save, the default branch cache holds them.
+    - name: Log default branch cache files
+      if: steps.default.outputs.cache-matched-key != '' && github.ref_name != github.event.repository.default_branch
+      shell: bash
+      env:
+        CACHE_PATH: ${{ inputs.path }}
+      run: (cd "$CACHE_PATH" && find . -type f | sed 's|^\./||') > "$RUNNER_TEMP/scons-cache-redundant.txt"
+
+    # Restored second, so the objects of the ref win over those of the default
+    # branch.
+    - name: Restore local cache
+      if: github.ref_name != github.event.repository.default_branch
+      uses: actions/cache/restore@v6
+      continue-on-error: true
+      with:
+        path: ${{ inputs.path }}
+        key: ${{ inputs.cache-name }}|${{ github.ref_name }}|${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: ${{ inputs.cache-name }}|${{ github.ref_name }}|
+
+    - name: Store the cache timestamp
+      shell: bash
+      run: echo "SCONS_CACHE_TIMESTAMP=$(date +%s)" >> "$GITHUB_ENV"

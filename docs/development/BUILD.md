@@ -226,10 +226,13 @@ as the required check of the branch protection, together with the rule that a br
 must be up to date before merging. Then every commit on `main` is a tested state, so
 `main` itself runs no tests, and `release.yml` does not test again: a tag must point to
 a commit on `main`, and the release only builds the libs of that commit. The godot-cpp fetch, build cache and build steps live
-in the shared action `.github/actions/build-extension`. `cache-warm.yml` uses it
-twice a week to keep the godot-cpp build cache of every platform alive on `main`, so
-pull requests and releases build warm, and on a push to `main` that changes the cache
-key, to build the new key right away. It keeps the SCons object caches of the `gdcov`
+in the shared action `.github/actions/build-extension`. The extension build and the `gdcov` build share
+one SCons object cache scheme, `.github/actions/scons-cache-restore` and `scons-cache-save`: SCons stores every
+object under its build signature, so a new source commit, compiler or flag misses only the affected objects,
+and every run saves the objects it used under a new key.
+`cache-warm.yml` uses the action twice a week to renew the cache of every platform on `main`, so
+pull requests and releases build warm, and on a push to `main` that changes the build, to update it
+right away. It keeps the SCons object caches of the `gdcov`
 builds alive too, provided `build-coverage-runner.yml` was dispatched from `main`.
 GitHub disables scheduled workflows of a public repository after 60 days without
 activity; re-enable `cache-warm.yml` on the Actions page when that happens.
@@ -244,7 +247,7 @@ Releases and caches stay with the repository they were made in. In a new reposit
    `godot-versions` of `.github/ci-config.json`. The tests download `gdcov` from the
    `gdcov-<version>` releases of the same repository.
 2. Dispatch `cache-warm.yml` from `main` once, or push to `main`, to build the
-   godot-cpp caches.
+   SCons object caches of the extension.
 
 ## Adopting a New Godot Version (gdcov)
 

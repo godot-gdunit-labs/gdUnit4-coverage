@@ -117,7 +117,7 @@ void GdUnit4CoverageEditorIntegration::_enter_tree() {
 	set_process(true);
 	godot::UtilityFunctions::print(godot::vformat(
 			"gdUnit4 Coverage: editor integration active (gdcov in-process coverage), v%s.",
-			settings::VERSION));
+			settings::version()));
 }
 
 void GdUnit4CoverageEditorIntegration::_exit_tree() {

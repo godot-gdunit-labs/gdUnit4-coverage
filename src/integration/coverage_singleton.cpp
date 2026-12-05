@@ -51,7 +51,7 @@ godot::Dictionary GdUnit4Coverage::load_lcov(const godot::String &p_path) const 
 }
 
 godot::String GdUnit4Coverage::get_version() const {
-	return settings::VERSION;
+	return settings::version();
 }
 
 bool GdUnit4Coverage::has_gdcov_line_hook() const {

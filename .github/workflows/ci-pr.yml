@@ -2,7 +2,7 @@
 # workflows are linted by the organization formatting checks.
 name: ci-pr
 
-on:
+"on":
   pull_request:
 
 permissions:

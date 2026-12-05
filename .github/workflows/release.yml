@@ -19,7 +19,7 @@
 # repository, published by build-coverage-runner.yml.
 name: release
 
-on:
+"on":
   push:
     tags: ["v*"]
   workflow_dispatch:

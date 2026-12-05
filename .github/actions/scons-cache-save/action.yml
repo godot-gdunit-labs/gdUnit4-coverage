@@ -1,0 +1,72 @@
+name: Save SCons cache
+description: >-
+  Purges the files the build did not use from the SCons object cache and saves
+  it for the current ref. Needs Python and a scons-cache-restore before the build.
+
+inputs:
+  cache-name:
+    description: The cache-name given to scons-cache-restore
+    required: true
+  path:
+    description: The path given to scons-cache-restore
+    required: true
+  purge:
+    description: >-
+      "false" keeps the files the build did not use, e.g. after a failed build
+      that did not reach them
+    required: false
+    default: "true"
+
+runs:
+  using: composite
+  steps:
+    # SCons touches every file it takes from the cache: an older access time
+    # means the build did not use the file.
+    - name: Purge unused cache files
+      if: inputs.purge == 'true'
+      shell: bash
+      continue-on-error: true
+      env:
+        CACHE_PATH: ${{ inputs.path }}
+      run: |
+        python - "$SCONS_CACHE_TIMESTAMP" "$CACHE_PATH" "$RUNNER_TEMP/scons-cache-redundant.txt" <<'EOF'
+        import glob
+        import os
+        import sys
+
+        timestamp, cache_dir, redundant_list = int(sys.argv[1]), sys.argv[2], sys.argv[3]
+        redundant = set()
+        if os.path.isfile(redundant_list):
+            with open(redundant_list, encoding="utf-8") as listed:
+                redundant = {line.strip() for line in listed if line.strip()}
+        unused = 0
+        duplicate = 0
+        for path in glob.glob(os.path.join(cache_dir, "*", "*")):
+            if os.path.getatime(path) < timestamp:
+                unused += 1
+            elif os.path.relpath(path, cache_dir).replace(os.sep, "/") in redundant:
+                duplicate += 1
+            else:
+                continue
+            os.remove(path)
+        print(f"SCons cache: removed {unused} unused and {duplicate} default branch files")
+        EOF
+
+    - name: Save cache
+      uses: actions/cache/save@v6
+      continue-on-error: true
+      with:
+        path: ${{ inputs.path }}
+        key: ${{ inputs.cache-name }}|${{ github.ref_name }}|${{ github.run_id }}-${{ github.run_attempt }}
+
+    # Keeps the default branch cache the most recently used one, so the saves
+    # of other refs do not evict it.
+    - name: Ping default branch cache
+      if: github.ref_name != github.event.repository.default_branch
+      uses: actions/cache/restore@v6
+      continue-on-error: true
+      with:
+        path: ${{ inputs.path }}
+        key: ${{ inputs.cache-name }}|${{ github.event.repository.default_branch }}|${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: ${{ inputs.cache-name }}|${{ github.event.repository.default_branch }}|
+        lookup-only: true
