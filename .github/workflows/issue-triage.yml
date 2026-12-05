@@ -7,7 +7,7 @@ run-name: triage-issue-${{ github.event.issue.number || inputs.issue_number }}
 # rest.
 # Both jobs apply immediately; a manual run stays dry only if dry_run is set to true.
 
-on: # yamllint disable-line rule:truthy
+"on":
   issues:
     types: [opened, edited]
   workflow_dispatch:

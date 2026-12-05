@@ -2,7 +2,7 @@
 # by ci-pr.yml once per platform. Every test job needs the build.
 name: ci-platform-tests
 
-on:
+"on":
   workflow_call:
     inputs:
       platform:

@@ -5,7 +5,7 @@
 # downloadable gdcov binary.
 name: Build gdcov
 
-on:
+"on":
   workflow_dispatch:
     inputs:
       godot_version:

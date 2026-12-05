@@ -6,7 +6,7 @@
 #   platform, arch and Godot minor of engine-patch/; a miss is not rebuilt.
 name: cache-warm
 
-on:
+"on":
   schedule:
     # Twice a week: a weekly run would sit at the 7-day limit.
     - cron: "23 4 * * 1,4"

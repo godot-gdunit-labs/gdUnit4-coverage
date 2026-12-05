@@ -4,7 +4,7 @@ name: Coverage
 # Runs the published plugin, not this repo's code: only when the example
 # or the demo project lands on main. Your own project would also run it on
 # pull requests.
-on: # yamllint disable-line rule:truthy
+"on":
   push:
     branches: [main]
     paths:
