@@ -9,6 +9,7 @@
 
 #include "gdunit4_contract.h"
 
+#include <godot_cpp/classes/config_file.hpp>
 #include <godot_cpp/classes/project_settings.hpp>
 #include <godot_cpp/variant/color.hpp>
 #include <godot_cpp/variant/packed_string_array.hpp>
@@ -17,13 +18,20 @@
 namespace gdunit4_coverage {
 namespace settings {
 
-// The extension version. SConstruct reads it from the plugin.cfg "version"
-// key (the release pipeline checks the tag against that key), so plugin.cfg
-// is the single source of truth.
-#ifndef GDUNIT4_COVERAGE_VERSION
-#error "GDUNIT4_COVERAGE_VERSION is not defined - build with the project's SConstruct."
-#endif
-inline constexpr const char *VERSION = GDUNIT4_COVERAGE_VERSION;
+// The single source of the extension version; the release pipeline checks the
+// tag against its "version" key.
+inline constexpr const char *PLUGIN_CFG = "res://addons/gdunit4_coverage/plugin.cfg";
+
+// Read at runtime, not compiled in: a version bump recompiles nothing. Empty
+// in an exported game that leaves plugin.cfg out.
+inline godot::String version() {
+	godot::Ref<godot::ConfigFile> plugin_cfg;
+	plugin_cfg.instantiate();
+	if (plugin_cfg->load(PLUGIN_CFG) != godot::OK) {
+		return "";
+	}
+	return plugin_cfg->get_value("plugin", "version", "");
+}
 
 // LCOV report target path (res:// and user:// supported).
 inline constexpr const char *LCOV_PATH = "gdunit4_coverage/export/lcov_path";

@@ -27,8 +27,9 @@ if not GdUnit4CoverageApi.is_available():
 
 ### `get_version() -> String`
 
-Returns the version of the native coverage extension, or an empty
-string when unavailable.
+Returns the version of the native coverage extension, read from the
+`version` key of `res://addons/gdunit4_coverage/plugin.cfg`, or an empty
+string when the extension or that file is unavailable.
 
 ### `reset() -> void`
 

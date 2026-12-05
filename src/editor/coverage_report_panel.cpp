@@ -159,7 +159,7 @@ void GdUnit4CoverageReportPanel::build_ui() {
 	settings_button->connect("pressed", godot::Callable(settings_dialog, "popup_settings"));
 	toolbar->add_child(settings_button);
 	version_label = memnew(godot::Label);
-	version_label->set_text(godot::vformat("v%s", settings::VERSION));
+	version_label->set_text(godot::vformat("v%s", settings::version()));
 	version_label->set_tooltip_text("gdUnit4 Coverage");
 	toolbar->add_child(version_label);
 

@@ -1,7 +1,8 @@
 name: Build extension
 description: >-
-  Restores the godot-cpp build cache (or fetches godot-cpp on a miss) and
-  builds the extension (debug + release, warnings as errors) for one platform.
+  Fetches godot-cpp and builds the extension (debug + release, warnings as
+  errors) for one platform, with the SCons object cache restored before and
+  saved after the build.
 
 inputs:
   platform:
@@ -14,10 +15,6 @@ inputs:
     description: Target architecture; empty picks the platform default
     required: false
     default: ""
-  skip-build-on-cache-hit:
-    description: "\"true\" skips the build on a cache hit"
-    required: false
-    default: "false"
   upload:
     description: "\"true\" uploads the built libs as artifact extension-libs-<platform>-<arch>"
     required: false
@@ -27,9 +24,9 @@ outputs:
   arch:
     description: Target architecture
     value: ${{ steps.arch.outputs.arch }}
-  cache-hit:
-    description: Whether the godot-cpp build cache was restored
-    value: ${{ steps.cache.outputs.cache-hit }}
+  cache-matched-key:
+    description: Key of the SCons object cache restored from the default branch, empty on a miss
+    value: ${{ steps.cache.outputs.cache-matched-key }}
 
 runs:
   using: composite
@@ -41,18 +38,15 @@ runs:
         platform: ${{ inputs.platform }}
         arch: ${{ inputs.arch }}
 
-    # Without .sconsign.dblite, SCons treats the restored objects as outdated.
-    - name: Restore godot-cpp build cache
+    # The leading dot keeps the editor of the test jobs from scanning the cache.
+    - name: Restore SCons cache
       id: cache
-      uses: actions/cache@v6
+      uses: ./.github/actions/scons-cache-restore
       with:
-        path: |
-          .external/godot-cpp
-          .sconsign.dblite
-        key: godot-cpp-${{ inputs.platform }}-${{ steps.arch.outputs.arch }}-${{ inputs.godot-cpp-ref }}
+        cache-name: scons-extension-${{ inputs.platform }}-${{ steps.arch.outputs.arch }}
+        path: ${{ github.workspace }}/.scons_cache
 
     - name: Fetch godot-cpp
-      if: steps.cache.outputs.cache-hit != 'true'
       shell: bash
       env:
         GODOT_CPP_REF: ${{ inputs.godot-cpp-ref }}
@@ -62,25 +56,30 @@ runs:
         git -C .external/godot-cpp checkout -q FETCH_HEAD
 
     - uses: actions/setup-python@v6
-      if: inputs.skip-build-on-cache-hit != 'true' || steps.cache.outputs.cache-hit != 'true'
       with:
         python-version: "3.12"
 
     - name: Install SCons
-      if: inputs.skip-build-on-cache-hit != 'true' || steps.cache.outputs.cache-hit != 'true'
       shell: bash
       run: python -m pip install "scons==4.11.1"
 
     - name: Build extension (debug + release, warnings as errors)
-      if: inputs.skip-build-on-cache-hit != 'true' || steps.cache.outputs.cache-hit != 'true'
       shell: bash
       env:
+        # Enables the CacheDir of godot-cpp's SConstruct.
+        SCONS_CACHE: ${{ github.workspace }}/.scons_cache
         SCONS_CACHE_MSVC_CONFIG: "true"
         PLATFORM: ${{ inputs.platform }}
         ARCH: ${{ steps.arch.outputs.arch }}
       run: |
         scons target=template_debug arch="$ARCH" platform="$PLATFORM" werror=yes -j4
         scons target=template_release arch="$ARCH" platform="$PLATFORM" werror=yes -j4
+
+    - name: Save SCons cache
+      uses: ./.github/actions/scons-cache-save
+      with:
+        cache-name: scons-extension-${{ inputs.platform }}-${{ steps.arch.outputs.arch }}
+        path: ${{ github.workspace }}/.scons_cache
 
     - name: Upload extension libs
       if: inputs.upload == 'true'

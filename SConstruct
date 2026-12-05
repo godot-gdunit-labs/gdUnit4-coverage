@@ -7,7 +7,6 @@ Usage:
     scons target=template_debug platform=windows arch=x86_64
     scons target=template_release platform=windows arch=x86_64
 """
-import configparser
 import os
 import sys
 
@@ -22,20 +21,13 @@ if not os.path.isdir(".external/godot-cpp"):
 # minors and is told which API file to bind.
 env = SConscript(".external/godot-cpp/SConstruct", exports={"api_version": "4.7"})
 
-env.Append(CPPPATH=["src/"])
-
-# plugin.cfg is the single source of the extension version (the release
-# pipeline checks the tag against it); src/coverage_settings.h reads the define.
-plugin_cfg = configparser.ConfigParser()
-plugin_cfg.read("addons/gdunit4_coverage/plugin.cfg", encoding="utf-8")
-plugin_version = plugin_cfg.get("plugin", "version").strip('"')
-env.Append(CPPDEFINES=[("GDUNIT4_COVERAGE_VERSION", '\\"{}\\"'.format(plugin_version))])
+# env is shared with godot-cpp: a flag set on it recompiles all godot-cpp objects.
+sources_env = env.Clone()
+sources_env.Append(CPPPATH=["src/"])
 
 # CI builds enforce a warning-free compile: scons werror=yes.
-# A cloned env keeps the flags off the godot-cpp objects, and the godot-cpp
-# headers are marked external/system so their conversion warnings (C4244 & co)
-# don't fail our translation units.
-sources_env = env.Clone()
+# The godot-cpp headers are marked external/system so their conversion
+# warnings (C4244 & co) don't fail our translation units.
 
 if ARGUMENTS.get("werror", "no") == "yes":
     godot_cpp_includes = [

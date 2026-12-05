@@ -210,25 +210,15 @@ jobs:
         shell: bash
         run: sh misc/scripts/install_vulkan_sdk_macos.sh
 
-      # SCons object cache, mirroring godotengine/godot's own CI: a rolling
-      # per-run key means every run SAVES an updated cache, and the prefix
-      # restore-keys pull in the newest prior cache. (An immutable key would
-      # only ever save the first cold build.) First build of a version is cold;
-      # repeat builds copy cached objects instead of recompiling. Restore and
-      # save are separate steps because actions/cache only saves when the whole
-      # job succeeds: a cold build that fails or is cancelled late would
-      # otherwise throw away everything compiled so far (a cold macOS build is
-      # the single most expensive thing in this repo's CI).
-      - name: Restore SCons object cache
-        uses: actions/cache/restore@v6
+      # One cache per minor: the patch versions of a minor share most objects.
+      - name: Restore SCons cache
+        uses: ./coverage-src/.github/actions/scons-cache-restore
         with:
-          path: godot/.scons_cache
-          key: scons-editor-${{ matrix.platform }}-${{ matrix.arch }}-${{ inputs.godot_version }}-${{ github.run_id }}
-          restore-keys: |
-            scons-editor-${{ matrix.platform }}-${{ matrix.arch }}-${{ inputs.godot_version }}-
-            scons-editor-${{ matrix.platform }}-${{ matrix.arch }}-
+          cache-name: scons-gdcov-${{ matrix.platform }}-${{ matrix.arch }}-${{ needs.configure.outputs.minor }}
+          path: ${{ github.workspace }}/godot/.scons_cache
 
       - name: Build patched runner (editor)
+        id: build
         working-directory: godot
         shell: bash
         env:
@@ -248,12 +238,16 @@ jobs:
             cache_path="$GITHUB_WORKSPACE/godot/.scons_cache" cache_limit=4 \
             -j"$(nproc 2>/dev/null || sysctl -n hw.ncpu)"
 
-      - name: Save SCons object cache
+      # Saved after a failed or cancelled build too: a cold build takes more than
+      # an hour, and its objects are not lost with a late failure. The purge
+      # would drop the objects the build did not reach.
+      - name: Save SCons cache
         if: always()
-        uses: actions/cache/save@v6
+        uses: ./coverage-src/.github/actions/scons-cache-save
         with:
-          path: godot/.scons_cache
-          key: scons-editor-${{ matrix.platform }}-${{ matrix.arch }}-${{ inputs.godot_version }}-${{ github.run_id }}
+          cache-name: scons-gdcov-${{ matrix.platform }}-${{ matrix.arch }}-${{ needs.configure.outputs.minor }}
+          path: ${{ github.workspace }}/godot/.scons_cache
+          purge: ${{ steps.build.outcome == 'success' }}
 
       # MIT requires the copyright + permission notice to accompany copies of
       # Godot Engine (gdcov is a compiled substantial portion of it): zip the binary together with LICENSE.txt/COPYRIGHT.txt fetched
