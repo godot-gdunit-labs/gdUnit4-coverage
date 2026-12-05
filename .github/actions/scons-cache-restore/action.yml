@@ -52,6 +52,11 @@ runs:
         key: ${{ inputs.cache-name }}|${{ github.ref_name }}|${{ github.run_id }}-${{ github.run_attempt }}
         restore-keys: ${{ inputs.cache-name }}|${{ github.ref_name }}|
 
+    # The restore sets the access time of every file to the time it was
+    # unpacked. The timestamp has whole seconds: without the wait, a file
+    # unpacked in the same second would count as used by the build.
     - name: Store the cache timestamp
       shell: bash
-      run: echo "SCONS_CACHE_TIMESTAMP=$(date +%s)" >> "$GITHUB_ENV"
+      run: |
+        sleep 2
+        echo "SCONS_CACHE_TIMESTAMP=$(date +%s)" >> "$GITHUB_ENV"
