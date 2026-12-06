@@ -55,7 +55,7 @@ runs:
         git -C .external/godot-cpp fetch -q --depth 1 https://github.com/godotengine/godot-cpp.git "$GODOT_CPP_REF"
         git -C .external/godot-cpp checkout -q FETCH_HEAD
 
-    - uses: actions/setup-python@v6
+    - uses: actions/setup-python@v7
       with:
         python-version: "3.12"
 
