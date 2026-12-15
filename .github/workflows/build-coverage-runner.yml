@@ -252,11 +252,7 @@ jobs:
       # MIT requires the copyright + permission notice to accompany copies of
       # Godot Engine (gdcov is a compiled substantial portion of it): zip the binary together with LICENSE.txt/COPYRIGHT.txt fetched
       # straight from the tagged source, instead of shipping the raw exe.
-      # unzip is what the in-editor downloader (coverage_runner_downloader.cpp)
-      # and the CI test setup both expect.
-      # Zipped in Python (zipfile is stdlib, already on PATH via setup-python
-      # above) instead of shelling out to `zip` - windows-latest has no `zip`
-      # binary, only linux/macos runners do.
+      # A zip is what the in-editor downloader (coverage_runner_downloader.cpp, Godot ZIPReader) expects.
       - name: Stage gdcov binary + Godot license notices
         shell: bash
         run: |

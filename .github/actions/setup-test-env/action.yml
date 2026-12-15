@@ -52,7 +52,11 @@ runs:
             "dispatch build-coverage-runner.yml for $GDCOV_VERSION first"; exit 1; }
         (cd gdcov-dl && grep -F "$asset" SHA256SUMS | sha256sum -c -)
         mkdir -p bin
-        unzip -o -q "gdcov-dl/$asset" -d bin
+        if [ "$PLATFORM" = "windows" ]; then
+          "$(cygpath -S)/tar.exe" -xf "gdcov-dl/$asset" -C bin
+        else
+          unzip -o -q "gdcov-dl/$asset" -d bin
+        fi
         bin="$PWD/bin/gdcov-$GDCOV_VERSION$EXT"
         chmod +x "$bin"
         if [ "$PLATFORM" = "windows" ]; then bin=$(cygpath -w "$bin"); fi
@@ -88,7 +92,12 @@ runs:
         curl -fsSL -o "$zip" "$base/$zip"
         line=$(grep -F " $zip" SHA512-SUMS.txt) || { echo "::error::$zip is not listed in SHA512-SUMS.txt"; exit 1; }
         if command -v sha512sum > /dev/null; then sha512sum -c - <<< "$line"; else shasum -a 512 -c - <<< "$line"; fi
-        unzip -q "$zip" -d godot-editor
+        if [ "$PLATFORM" = "windows" ]; then
+          mkdir -p godot-editor
+          "$(cygpath -S)/tar.exe" -xf "$zip" -C godot-editor
+        else
+          unzip -q "$zip" -d godot-editor
+        fi
         chmod +x "$GODOT_EDITOR_BIN"
         "./$GODOT_EDITOR_BIN" --path . --headless --import || true
         test -f .godot/global_script_class_cache.cfg || { echo "::error::project import produced no script class cache"; exit 1; }
